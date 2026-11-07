@@ -561,7 +561,16 @@ fun DetailScreen(
     onEpisodePlay: (Int) -> Unit,
     onSelectEpisodes: () -> Unit,
     // 上次播到的集号（0 = 没有记录）：网格里把这一集用主色实底标出来。
-    lastEpisode: Int = 0
+    lastEpisode: Int = 0,
+    // 联网抓到的全剧集列表；空 = 还没抓到，网格退回只显示已下载集。
+    fullEpisodes: List<EpisodeLink> = emptyList(),
+    episodesLoading: Boolean = false,
+    // 抓集数的失败说明（定位不到来源、抓取异常等），只在退回旧网格时显示。
+    episodesNote: String? = null,
+    // 正在联网解析播放地址的集号（null = 没有）：该格显示转圈。
+    resolvingEpisode: Int? = null,
+    // 点没下载的集：联网解析后直接播（队列只有这一集）。
+    onEpisodeOnline: (EpisodeLink) -> Unit = {}
 ) {
     // 简介：优先读下载记录落库的 blurb（下载/自愈时提取）；没有才凭详情页地址懒抓一次，失败/为空整块不出现。
     var blurb by remember(series.title) { mutableStateOf(series.blurb) }
@@ -592,7 +601,14 @@ fun DetailScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("已下载剧集", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (fullEpisodes.isNotEmpty()) {
+                        Text("剧集", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Text("已下载 ${series.episodes.size} / 共 ${fullEpisodes.size} 集",
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text("已下载剧集", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
                     if (lastEpisode > 0) {
                         Spacer(Modifier.weight(1f))
                         val marked = series.episodes.any { it.episodeNumber == lastEpisode }
@@ -612,28 +628,61 @@ fun DetailScreen(
         }
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                series.episodes.chunked(5).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { episode ->
-                            val position = series.episodes.indexOf(episode)
-                            val watched = lastEpisode > 0 && episode.episodeNumber == lastEpisode
-                            Surface(
-                                onClick = { onEpisodePlay(position) }, modifier = Modifier.weight(1f).height(42.dp),
-                                shape = CircleShape,
-                                color = if (watched) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = if (watched) MaterialTheme.colorScheme.onPrimary
-                                               else MaterialTheme.colorScheme.onSurfaceVariant
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        episode.episodeNumber?.toString() ?: episode.episodeName.ifBlank { "·" },
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                if (fullEpisodes.isNotEmpty()) {
+                    // 全剧集网格：带勾的格子离线播，其余点了联网解析直接播。
+                    fullEpisodes.chunked(5).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { ep ->
+                                val position = series.episodes.indexOfFirst { it.episodeNumber == ep.index }
+                                DetailEpisodeCell(
+                                    modifier = Modifier.weight(1f),
+                                    label = ep.index.toString(),
+                                    downloaded = position >= 0,
+                                    watched = lastEpisode > 0 && ep.index == lastEpisode,
+                                    resolving = resolvingEpisode == ep.index,
+                                    onClick = { if (position >= 0) onEpisodePlay(position) else onEpisodeOnline(ep) }
+                                )
+                            }
+                            repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    Text("带勾的是已下载，其余点击直接联网播放",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    if (episodesLoading) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Text("正在联网获取完整剧集…", fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else if (episodesNote != null) {
+                        Text(episodesNote, fontSize = 12.sp, lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    series.episodes.chunked(5).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { episode ->
+                                val position = series.episodes.indexOf(episode)
+                                val watched = lastEpisode > 0 && episode.episodeNumber == lastEpisode
+                                Surface(
+                                    onClick = { onEpisodePlay(position) }, modifier = Modifier.weight(1f).height(42.dp),
+                                    shape = CircleShape,
+                                    color = if (watched) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (watched) MaterialTheme.colorScheme.onPrimary
+                                                   else MaterialTheme.colorScheme.onSurfaceVariant
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            episode.episodeNumber?.toString() ?: episode.episodeName.ifBlank { "·" },
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
+                            repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -641,6 +690,52 @@ fun DetailScreen(
         if (blurb.isNotBlank()) item {
             Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
                 BlurbCard(blurb, blurbExpanded) { blurbExpanded = !blurbExpanded }
+            }
+        }
+    }
+}
+
+/**
+ * 离线详情页全剧集网格单格：已下载 = 主色浅底 + 勾；未下载 = 灰底（点击联网播）；
+ * 上次播到的集主色实底；正在解析播放地址的格内转圈。
+ */
+@Composable
+private fun DetailEpisodeCell(
+    modifier: Modifier,
+    label: String,
+    downloaded: Boolean,
+    watched: Boolean,
+    resolving: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick, modifier = modifier.height(42.dp),
+        shape = CircleShape,
+        color = when {
+            watched -> palette.primary
+            downloaded -> palette.primaryContainer
+            else -> palette.surfaceVariant
+        },
+        contentColor = when {
+            watched -> palette.onPrimary
+            downloaded -> palette.primary
+            else -> palette.onSurfaceVariant
+        }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (resolving) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, fontWeight = FontWeight.SemiBold)
+                    if (downloaded) Icon(
+                        Icons.Default.Check, "已下载",
+                        modifier = Modifier.size(12.dp),
+                        tint = if (watched) palette.onPrimary else palette.primary
+                    )
+                }
             }
         }
     }

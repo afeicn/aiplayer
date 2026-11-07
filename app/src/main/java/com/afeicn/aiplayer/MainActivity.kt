@@ -605,22 +605,43 @@ private fun PlayerApp(activity: MainActivity) {
                     onPlay = { openSheet(SheetTarget.Online(target.vod), EpisodeSheetMode.PLAY) },
                     onSelectEpisodes = { openSheet(SheetTarget.Online(target.vod), EpisodeSheetMode.DOWNLOAD) }
                 )
-                is DetailTarget.Offline -> DetailScreen(
-                    series = target.series,
-                    onBack = ::goBack,
-                    // 与「继续播放」同源：被记录的总集数校验过，避免脏集号标错集。
-                    lastEpisode = AppContainer.playbackProgress
-                        .validatedLastEpisodeOf(target.series.title, target.series.totalEpisodes),
-                    onPlay = {
-                        val (entries, start) = offlineQueue(target.series)
-                        openPlayer(entries, start, SheetTarget.Continue(target.series))
-                    },
-                    onEpisodePlay = { index ->
-                        val (entries, _) = offlineQueue(target.series)
-                        openPlayer(entries, index, SheetTarget.Continue(target.series))
-                    },
-                    onSelectEpisodes = { openSheet(SheetTarget.Continue(target.series), EpisodeSheetMode.DOWNLOAD) }
-                )
+                is DetailTarget.Offline -> {
+                    // 进离线详情页就联网抓全剧集（复用选集面板那条取数链），
+                    // 让「未下载也能点着在线播」的网格直接可用；抓不到退回只显示已下载。
+                    LaunchedEffect(target.series.title) { sheetVm.loadForSeries(target.series) }
+                    // 面板没开着时，面板状态就是这部剧的集数状态（标题对得上才算）。
+                    val sheet = if (sheetTarget == null && sheetState.title == target.series.title) sheetState else null
+                    DetailScreen(
+                        series = target.series,
+                        onBack = ::goBack,
+                        // 与「继续播放」同源：被记录的总集数校验过，避免脏集号标错集。
+                        lastEpisode = AppContainer.playbackProgress
+                            .validatedLastEpisodeOf(target.series.title, target.series.totalEpisodes),
+                        fullEpisodes = sheet?.episodes ?: emptyList(),
+                        episodesLoading = sheet != null && (sheet.loading || sheet.locating),
+                        episodesNote = sheet?.error,
+                        resolvingEpisode = sheet?.resolvingEpisode,
+                        onPlay = {
+                            val (entries, start) = offlineQueue(target.series)
+                            openPlayer(entries, start, SheetTarget.Continue(target.series))
+                        },
+                        onEpisodePlay = { index ->
+                            val (entries, _) = offlineQueue(target.series)
+                            openPlayer(entries, index, SheetTarget.Continue(target.series))
+                        },
+                        // 未下载的集：离线优先走同一套解析（play 内部先查已下载，再联网），播单集队列。
+                        onEpisodeOnline = { ep ->
+                            sheetVm.play(target.series.title, ep) { entry ->
+                                if (entry != null) {
+                                    openPlayer(entry, SheetTarget.Continue(target.series), ep.url)
+                                } else {
+                                    scope.launch { snackbar.showSnackbar("这一集解析不到播放地址，换一集或换个源试试") }
+                                }
+                            }
+                        },
+                        onSelectEpisodes = { openSheet(SheetTarget.Continue(target.series), EpisodeSheetMode.DOWNLOAD) }
+                    )
+                }
                 null -> page = Page.HOME
             }
             Page.DOWNLOADS -> DownloadsScreen(
