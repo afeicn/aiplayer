@@ -33,8 +33,11 @@ internal object EpisodeProgressKeys {
  *  - [mergeVariantKeys] 在启动时把历史遗留的分裂键并成一把（集号取大、总集数取大）。
  * 季名不同（`庆余年[第一季]` / `庆余年[第二季]`）不算同剧，绝不合并。
  *
- * 越界值处理：只要曾记录过该剧总集数，读取时发现集号 > 总集数就按 0（无记录）处理；
- * [sanitized] 还会把这个 0 回写，避免脏值一直留在 prefs 里。
+ * 越界值处理：读取时集号 > 已知总集数就按 0（无记录）处理，但**不回写归零**——
+ * 源上在线抓到的集数会波动、可能小于离线进度，回写 0 会把真进度抹掉
+ * （看到第 12 集 → 某次只抓到 10 集 → 抹 0 → 播第 1 集 → 回写 1，之后离线续播也从头看）。
+ * 盘上保留原值，更大的总集数（离线库）随时能把它判回有效。
+ * [save]/[sanitized] 记录总集数只增不减，防止小集数把大集数覆盖后再误判。
  * 老数据从未记录过总集数时无法判断是否越界，等选集面板拿到集数后会补做一次校验。
  */
 internal class EpisodeIndexStore(private val prefs: IntPreferences) {
@@ -45,7 +48,9 @@ internal class EpisodeIndexStore(private val prefs: IntPreferences) {
         if (clean.isEmpty()) return
         val name = canonicalTitle(clean)
         prefs.putInt(EpisodeProgressKeys.episode(name), episodeIndex.coerceAtLeast(0))
-        if (totalEpisodes > 0) prefs.putInt(EpisodeProgressKeys.total(name), totalEpisodes)
+        if (totalEpisodes > prefs.getInt(EpisodeProgressKeys.total(name), 0)) {
+            prefs.putInt(EpisodeProgressKeys.total(name), totalEpisodes)
+        }
     }
 
     /** 读取上次看到第几集；0 = 没有记录或记录越界。同剧的分裂键取最大有效值。 */
@@ -61,20 +66,17 @@ internal class EpisodeIndexStore(private val prefs: IntPreferences) {
     }
 
     /**
-     * 已知总集数时读取并校验：越界值按 0 处理且回写，顺便记住总集数。
-     * 选集面板/首页拿到离线剧总集数时调用，完成「启动后发现脏数据就归零」。
+     * 已知总集数时读取并校验：越界值按 0 处理但**不回写**，总集数只增不减地记住。
+     * 选集面板/首页拿到的集数可能是源上的波动值，不能用来销毁盘上的进度原值。
      */
     fun sanitized(title: String, totalEpisodes: Int): Int {
         val clean = MediaTitle.clean(title)
         if (clean.isEmpty() || totalEpisodes <= 0) return lastOf(title)
         val name = canonicalTitle(clean)
-        if (prefs.getInt(EpisodeProgressKeys.total(name), 0) != totalEpisodes) {
+        if (totalEpisodes > prefs.getInt(EpisodeProgressKeys.total(name), 0)) {
             prefs.putInt(EpisodeProgressKeys.total(name), totalEpisodes)
         }
-        val raw = prefs.getInt(EpisodeProgressKeys.episode(name), 0)
-        val valid = PlaybackProgressRules.validEpisode(raw, totalEpisodes)
-        if (valid != raw) prefs.putInt(EpisodeProgressKeys.episode(name), valid)
-        return valid
+        return validAt(name)
     }
 
     /**

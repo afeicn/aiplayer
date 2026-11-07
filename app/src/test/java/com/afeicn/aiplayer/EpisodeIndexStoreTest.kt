@@ -56,14 +56,29 @@ class EpisodeIndexStoreTest {
     }
 
     @Test
-    fun 超过总集数的脏值按零处理并回写() {
+    fun 超过总集数的脏值按零处理但不回写() {
+        // 源上集数会波动（在线抓到 15、离线库知道 100）：读取按 0 掩蔽，盘上原值不能抹，
+        // 更大的总集数到手后要能恢复有效——真机事故就是回写 0 把「看到第 12 集」抹没了。
         val prefs = FakeIntPreferences()
         val store = EpisodeIndexStore(prefs)
         prefs.putInt("ep:庆余年", 99)
         assertEquals(0, store.sanitized("庆余年", 15))
         assertEquals(0, store.lastOf("庆余年"))
-        assertEquals(0, prefs.getInt("ep:庆余年", -1))
+        assertEquals(99, prefs.getInt("ep:庆余年", -1))
         assertEquals(15, prefs.getInt("eptotal:庆余年", 0))
+        assertEquals(99, store.sanitized("庆余年", 100))
+        assertEquals(99, store.lastOf("庆余年"))
+    }
+
+    @Test
+    fun 源波动的小总集数不覆盖已记录的大总集数() {
+        val prefs = FakeIntPreferences()
+        val store = EpisodeIndexStore(prefs)
+        store.save("余红旧事", 12, 36)
+        store.save("余红旧事", 12, 20)
+        store.sanitized("余红旧事", 20)
+        assertEquals(36, prefs.getInt("eptotal:余红旧事", 0))
+        assertEquals(12, store.lastOf("余红旧事"))
     }
 
     @Test

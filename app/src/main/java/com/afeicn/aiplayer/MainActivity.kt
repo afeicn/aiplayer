@@ -532,31 +532,39 @@ private fun PlayerApp(activity: MainActivity) {
                 // 没地址或解析失败就凭缓存/搜索定位作品、直达上次看的那一集（进度自动续），
                 // 连作品都定位不到才退回发现页。全程静默，不弹提示。
                 onPlayRecent = { r ->
+                    // 下载库刚恢复、首页状态还没发布时，现场从 downloads 再匹配一轮，
+                    // 别把离线剧误路由到在线续播（在线兜底会起播第 1 集并改写离线进度）。
                     val series = homeState.series.firstOrNull { OfflineLibrary.sameTitle(it.title, r.title) }
+                        ?: OfflineLibrary.groupByTitle(OfflineLibrary.episodes(downloads))
+                            .firstOrNull { OfflineLibrary.sameTitle(it.title, r.title) }
                     if (series != null) {
                         val (entries, start) = offlineQueue(series)
                         openPlayer(entries, start, SheetTarget.Continue(series))
+                    } else if (r.playUrl.isBlank()) {
+                        // 没有播放页地址 = 当初是离线播：下载库还没恢复或下载已被删除，
+                        // 都不转在线续播，去详情页让用户自己选集。
+                        homeVm.findRecentVod(r.title) { vod ->
+                            if (vod != null) openDetails(DetailTarget.Online(vod))
+                            else { query = r.title; searchVm.search(r.title); page = Page.DISCOVER }
+                        }
                     } else {
-                        fun resumeBySearch() {
-                            homeVm.resumeRecentBySearch(r) { resume ->
-                                if (resume != null) {
-                                    // 带上作品卡作选集上下文：播放页里还能选集；播放页地址回写记录，下次走快路径。
-                                    openPlayer(resume.entry, SheetTarget.Online(resume.vod), resume.playUrl)
-                                } else {
-                                    // 作品定位到了但这一集解析不出可播流：进详情页让用户自己选集/换源。
-                                    homeVm.findRecentVod(r.title) { vod ->
-                                        if (vod != null) openDetails(DetailTarget.Online(vod))
-                                        else { query = r.title; searchVm.search(r.title); page = Page.DISCOVER }
+                        homeVm.resolveRecent(r) { entry ->
+                            if (entry != null) openPlayer(entry, null)
+                            else {
+                                homeVm.resumeRecentBySearch(r) { resume ->
+                                    if (resume != null) {
+                                        // 带上作品卡作选集上下文：播放页里还能选集；播放页地址回写记录，下次走快路径。
+                                        openPlayer(resume.entry, SheetTarget.Online(resume.vod), resume.playUrl)
+                                    } else {
+                                        // 作品定位到了但这一集解析不出可播流：进详情页让用户自己选集/换源。
+                                        homeVm.findRecentVod(r.title) { vod ->
+                                            if (vod != null) openDetails(DetailTarget.Online(vod))
+                                            else { query = r.title; searchVm.search(r.title); page = Page.DISCOVER }
+                                        }
                                     }
                                 }
                             }
                         }
-                        if (r.playUrl.isNotBlank()) {
-                            homeVm.resolveRecent(r) { entry ->
-                                if (entry != null) openPlayer(entry, null)
-                                else resumeBySearch()
-                            }
-                        } else resumeBySearch()
                     }
                 },
                 // 点大卡主体 / 最近浏览条目：一律进详情页（在线吃预取缓存秒进，缓存没有才后台搜）。

@@ -44,3 +44,19 @@
 - 未验证：真机「库缺目标集」场景（数据难构造，JVM 单测钉住语义）
 - 状态更新：2026-11-08 done。真机回归：装机 51b4409 后点首页大卡，last=12 → media_session active item id=11（第 12 集）、断点 30s 续播，进度保持 12
 - 遗留观察（未修）：《余红旧事》第 11–15 集各挂一条 320MB/0.7%（contentLength≈49GB）的异常下载任务，永不完成、占下载列表；后续可在下载页手动删除或另立任务
+
+### T-0004 · 修复在线续播用波动集数把离线进度抹成1（T-0003 未除根）
+
+- 提出：2026-11-08
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：in-progress
+- 范围：app/src/main/java/com/afeicn/aiplayer/EpisodeIndexStore.kt（sanitized/save）、ViewModels.kt（resumeFromVod）、MainActivity.kt（onPlayRecent 离线匹配）、PlaybackProgressRules.kt（就近选集纯函数）；测试 EpisodeIndexStoreTest.kt、PlaybackProgressRulesTest.kt
+- 依据：用户原话「返回，还是第一集，这个问题依然没有修复」。T-0003 只修了离线队列兜底，没堵破坏性写入链：
+  - resumeFromVod（ViewModels.kt:701/723）与选集面板（290/376）用**源当前抓到的集数**调 validatedLastEpisodeOf → sanitized 在 raw>total 时把真实进度**归零回写**（12→0）；save 还会用小的源集数覆盖已记 eptotal（36→20），下次把真进度判成脏值。
+  - 归零后 target=0 → 在线起播第 1 集 → resumeFromVod 回写/publishCurrentEntry 固化 ep=1。
+  - ep=1 之后离线续播 exact(1) 命中 → 每次进都是第 1 集，自持循环。这就是「回归通过后用户再犯」的原因：我的复现路径从不经过在线分支，没触发破坏。
+  - 首页大卡离线匹配只认 homeState.series（发布自下载库），冷启动窗口期 series 未发布 → 离线剧《余红旧事》(recent playUrl 为空)被路由到在线搜索续播，事故入口。
+- 方案要点：sanitized 只校验不回写归零、eptotal 写入单调增；resumeFromVod 目标集缺失时起播就近的更新一集（纯函数化）而非第 1 集；onPlayRecent 对 playUrl 为空的记录优先现场从 OfflineDownloadManager.downloads.value 构离线队列，库里确无该剧才转在线
+- 验证：（未跑）
+- 未验证：（未列）

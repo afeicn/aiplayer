@@ -74,6 +74,26 @@ class PlaybackProgressRulesTest {
         assertEquals(2, PlaybackProgressRules.offlineResumeIndex(numbers, 11, positions))
     }
 
+    // 在线续播选集：源集数滞后于进度时不退回第 1 集。
+    @Test fun onlineResumeMissingTargetUsesNearestLaterEpisode() {
+        val indexes = (1..10).toList() + (13..20).toList()
+        assertEquals(13, PlaybackProgressRules.resumeEpisodeOrNearest(indexes, 12))
+        assertEquals(7, PlaybackProgressRules.resumeEpisodeOrNearest(indexes, 7))
+    }
+
+    @Test fun onlineResumeWithoutLaterEpisodeUsesLatestAvailable() {
+        assertEquals(10, PlaybackProgressRules.resumeEpisodeOrNearest((1..10).toList(), 15))
+    }
+
+    @Test fun onlineResumeWithoutRecordStartsAtEarliestAvailable() {
+        assertEquals(2, PlaybackProgressRules.resumeEpisodeOrNearest((2..10).toList(), 0))
+        assertEquals(3, PlaybackProgressRules.resumeEpisodeOrNearest(listOf(3, 5), 0))
+    }
+
+    @Test fun onlineResumeEmptyEpisodeListIsNull() {
+        assertNull(PlaybackProgressRules.resumeEpisodeOrNearest(emptyList(), 5))
+    }
+
     @Test fun offlineQueueToleratesUnresolvedEpisodeNumbers() {
         val numbers = listOf(null, null, 13, null)
         val positions = listOf(90_000L, 0L, 0L, 0L)

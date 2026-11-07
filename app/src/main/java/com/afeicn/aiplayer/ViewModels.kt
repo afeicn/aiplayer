@@ -610,7 +610,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             series = series,
             lastSeriesTitle = store.lastSeriesTitle(),
             cacheSizeText = OfflineDownloadManager.cacheSizeText(AppContainer.appContext),
-            // 首页每次发布都重新读集号；离线剧知道自己总集数时顺手校验，启动时就能把越界脏值归零。
+            // 首页每次发布都重新读集号；离线剧知道自己总集数时顺手校验（只掩蔽读取，不改盘上原值）。
             recent = store.recentPlays().map { play ->
                 val total = series.firstOrNull { OfflineLibrary.sameTitle(it.title, play.title) }
                     ?.totalEpisodes ?: 0
@@ -697,9 +697,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val direct = vod.hits.firstOrNull { it.item.playGroups.isNotEmpty() }
             if (direct != null) {
                 val lines = direct.item.playGroups.first().lines
-                // 已知总集数：越界的历史值按 0（从第一集开始）处理。
+                // 已知总集数：越界的历史值按 0（从第一集开始）处理；
+                // 目标集超出源线路数时落到最后一条线路（源上最新一集），不从头看。
                 val target = AppContainer.playbackProgress.validatedLastEpisodeOf(play.title, lines.size)
-                val lineIndex = target.takeIf { it in 1..lines.size }?.minus(1) ?: 0
+                val lineIndex = when {
+                    target in 1..lines.size -> target - 1
+                    target > lines.size -> lines.size - 1
+                    else -> 0
+                }
                 val line = lines.getOrNull(lineIndex) ?: return@run
                 onResult(RecentResume(
                     vod,
@@ -721,8 +726,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         val episodes = fetched.episodes
                         val total = episodes.maxOfOrNull { it.index } ?: 0
                         val target = AppContainer.playbackProgress.validatedLastEpisodeOf(play.title, total)
-                        val matched = episodes.firstOrNull { it.index == target }
-                        val ep = matched ?: episodes.firstOrNull() ?: return@withContext null
+                        // 目标集在源上缺失：起播就近的更新一集（源集数常滞后于离线进度），不退回第 1 集。
+                        val nearest = PlaybackProgressRules.resumeEpisodeOrNearest(episodes.map { it.index }, target)
+                        val ep = nearest?.let { i -> episodes.firstOrNull { it.index == i } }
+                            ?: return@withContext null
+                        val matched = target in 1..total && ep.index == target
                         // 顺带给下载记录与「最近浏览」补海报（同一份页面 HTML，不二次抓取）。
                         fetched.page?.let { page ->
                             val poster = PosterFinder.find(page.body, page.url)
@@ -732,8 +740,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                         val stream = SubscriptionPipeline.resolveStream(ep.url) ?: return@withContext null
-                        // 目标集在源上找不到、退回第一集时不回写：别让「从头播」把「上次看到第N集」抹掉。
-                        if (matched != null || target == 0) {
+                        // 目标集在源上找不到、起播就近集时不回写：别让兜底选集改写「上次看到第N集」。
+                        if (matched || target == 0) {
                             AppContainer.playbackProgress.saveLastEpisode(vod.name, ep.index, total)
                         }
                         RecentResume(vod, networkStreamEntry(stream, vod.name, ep.index), ep.url)

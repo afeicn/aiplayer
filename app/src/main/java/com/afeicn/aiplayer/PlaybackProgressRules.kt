@@ -20,6 +20,18 @@ internal object PlaybackProgressRules {
     }
 
     /**
+     * 在线续播选集：目标集在源上缺失（集数波动、更新滞后）时取目标本身，
+     * 没有就取紧随其后的最小集，再没有取可用里最新的一集——绝不退回第 1 集从头看。
+     * target 为 0（无记录）时自然落到第 1 集。列表空返回 null。
+     */
+    fun resumeEpisodeOrNearest(episodeIndexes: List<Int>, target: Int): Int? {
+        if (episodeIndexes.isEmpty()) return null
+        if (target in episodeIndexes) return target
+        episodeIndexes.filter { it > target }.minOrNull()?.let { return it }
+        return episodeIndexes.maxOrNull()
+    }
+
+    /**
      * 离线队列的起播位置（下标，队列与三个列表按同一顺序一一对应）：
      * 优先落在「上次播到第几集」记录对应的那一集；该集没下载就退到它之前最近的一集；
      * 没有集号记录（或都对不上）才用断点记录兜底——取第一条有断点的集；都没有从第一集起播。
