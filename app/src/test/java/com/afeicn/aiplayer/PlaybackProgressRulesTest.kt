@@ -60,6 +60,20 @@ class PlaybackProgressRulesTest {
         assertEquals(0, PlaybackProgressRules.offlineResumeIndex(downloaded11to24, 0, downloaded11to24.map { 0L }))
     }
 
+    @Test fun offlineQueueStartsAtNearestLaterEpisodeWhenRecordAndEarlierOnesAreMissing() {
+        // 真机事故：记录在第 11 集，队列一时只剩 15–20（下载库判定未稳）、也没有断点：
+        // 取离记录最近的第 15 集，而不是退回队头从头看。
+        val numbers = (15..20).toList()
+        assertEquals(0, PlaybackProgressRules.offlineResumeIndex(numbers, 11, numbers.map { 0L }))
+    }
+
+    @Test fun offlineQueueMissingEpisodeInQueueStillUsesPositionedEpisodeFirst() {
+        // 断点优先于「就近更新的集」：队列 12–15 里第 14 集有断点，就起播第 14 集。
+        val numbers = (12..15).toList()
+        val positions = listOf(0L, 0L, 30_000L, 0L)
+        assertEquals(2, PlaybackProgressRules.offlineResumeIndex(numbers, 11, positions))
+    }
+
     @Test fun offlineQueueToleratesUnresolvedEpisodeNumbers() {
         val numbers = listOf(null, null, 13, null)
         val positions = listOf(90_000L, 0L, 0L, 0L)

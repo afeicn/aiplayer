@@ -38,6 +38,16 @@ internal object PlaybackProgressRules {
                 .maxByOrNull { episodeNumbers[it]!! }
             if (before != null) return before
         }
-        return positions.indexOfFirst { it > 0L }.coerceAtLeast(0)
+        val positioned = positions.indexOfFirst { it > 0L }
+        if (positioned >= 0) return positioned
+        // 目标集与更早的集都不在队列、也没有任何断点（下载库判定还没稳定时常发生）：
+        // 取离记录最近、更新的那一集，而不是退回队列头从第 1 集重看。
+        if (lastEpisode > 0) {
+            val after = episodeNumbers.indices
+                .filter { (episodeNumbers[it] ?: 0) > lastEpisode }
+                .minByOrNull { episodeNumbers[it]!! }
+            if (after != null) return after
+        }
+        return 0
     }
 }

@@ -25,3 +25,20 @@
 - 未验证：详情页网格的真机交互（全剧集抓取、已下载离线播、未下载在线播、解析转圈）——用户自测；无新增 JVM 单测（改动在 Composable 层，取数链复用已测过的 EpisodeSheetViewModel）
 - 备注：与 T-0001 范围重叠（ViewModels.kt、MainActivity.kt），必须串行，T-0001 done 后再开工
 - 状态更新：2026-11-07 done（实现复用选集面板取数链；MainActivity 离线 DetailTarget 分支 + Screens.kt DetailScreen(series) 新参数 + DetailEpisodeCell）
+
+### T-0003 · 修复离线剧首页续播仍进第一集（余红旧事复现）
+
+- 提出：2026-11-08
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：in-progress
+- 范围：MainActivity.kt（offlineQueue/onPlayRecent）、PlaybackProgressRules.kt（offlineResumeIndex）、OfflineLibrary.kt、OfflineDownloadManager.kt/OfflineDownloadRules.kt（状态映射疑点）、AppContainer.kt；测试 PlaybackProgressRulesTest.kt、OfflineLibraryTest.kt
+- 依据：用户原话「我现在余红旧事播放了，返回，再进还是第一集」。真机复现：进度 ep:余红旧事=11，点首页大卡 → media_session queue size=20，播放器从「第1集」起播，进度被回写成 1。真机取证：exoplayer_internal.db 中《余红旧事》77 条任务全部 state=3(WAITING_FOR_NETWORK)/pct=100（含未完成集），COMPLETED=0；而 UI 详情页显示「已下载 23 / 共 36 集」——内存态与落库态不一致，`mapState(3)`→FAILED 的映射疑点一并查
+- 方案要点：先加临时诊断日志（offlineQueue/onPlayRecent 打 series、episodeNumbers、lastEpisode、positions、start），真机复现取真实值后定根因，再修；修完移除临时日志
+- 诊断结论（2026-11-08 真机取证）：
+  - 该版 Media3 的 Download 常量表与旧 ExoPlayer 不同（STATE_COMPLETED=3）——exoplayer_internal.db 里 71 条 state=3 就是已完成，先前「卡过渡态」假设作废（据此做过的 mapState 改动已回退）。
+  - 重启后 fresh 状态实测：last=11、队列 34 集全 → start=10，第 11 集 15.8 分钟断点续播正常（ResumeDebug 日志 + media_session active item id=10）。
+  - 复现失败瞬间（昨天，队列 20 集）：下载库里第 11 集附近的集当时尚未判定完成（11–15 各挂一条 320MB/0.7% 的异常任务在跑），completed() 过滤后队列缺 11 与更早的落空集 → offlineResumeIndex 三级兜底全部落空 → 退回队头第 1 集。
+  - 修复：offlineResumeIndex 在 exact/before/断点都落空后，新增「取离记录最近、更新的一集」兜底，绝不退回队头重看。
+- 验证：2026-11-08 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（636 用例 0 失败，含新增 2 例：目标与更早集缺失起播就近更新集、断点优先于就近更新）
+- 未验证：真机「库缺目标集」场景（数据难构造，JVM 单测钉住语义）；真机正常续播回归（装机后点大卡验证）
