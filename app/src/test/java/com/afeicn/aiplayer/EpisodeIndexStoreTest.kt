@@ -1,6 +1,7 @@
 package com.afeicn.aiplayer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,6 +11,10 @@ private class FakeIntPreferences : IntPreferences {
     override fun getInt(key: String, defaultValue: Int): Int = values[key] ?: defaultValue
     override fun putInt(key: String, value: Int) {
         values[key] = value
+    }
+    override fun keys(): Set<String> = values.keys.toSet()
+    override fun remove(key: String) {
+        values.remove(key)
     }
 }
 
@@ -77,5 +82,63 @@ class EpisodeIndexStoreTest {
         assertEquals(0, store.lastOf("庆余年"))
         assertEquals(0, store.sanitized("庆余年", 15))
         assertEquals(0, prefs.getInt("ep:庆余年", -1))
+    }
+
+    @Test
+    fun 同剧带标记标题写进同一把键() {
+        val prefs = FakeIntPreferences()
+        val store = EpisodeIndexStore(prefs)
+        store.save("我不是大师", 7)
+        store.save("我不是大师[全集]", 11)
+        assertEquals(11, store.lastOf("我不是大师"))
+        assertEquals(11, store.lastOf("我不是大师[全集]"))
+        assertEquals(listOf("ep:我不是大师"), prefs.values.keys.filter { it.startsWith("ep:") })
+    }
+
+    @Test
+    fun 尾部全字标记与裸标题同键() {
+        // 真机场景：键 `ep:庆余年 第二季全` 来自标题尾巴粘上的「全」字标记。
+        val prefs = FakeIntPreferences()
+        val store = EpisodeIndexStore(prefs)
+        store.save("庆余年 第二季全", 2)
+        store.save("庆余年 第二季", 8)
+        assertEquals(8, store.lastOf("庆余年 第二季全"))
+        assertEquals(8, store.lastOf("庆余年 第二季"))
+        assertEquals(1, prefs.values.keys.count { it.startsWith("ep:") })
+    }
+
+    @Test
+    fun 季名不同的剧不合并() {
+        val prefs = FakeIntPreferences()
+        val store = EpisodeIndexStore(prefs)
+        store.save("庆余年[第一季]", 5)
+        store.save("庆余年[第二季]", 9)
+        assertEquals(5, store.lastOf("庆余年[第一季]"))
+        assertEquals(9, store.lastOf("庆余年[第二季]"))
+        assertEquals(2, prefs.values.keys.count { it.startsWith("ep:") })
+    }
+
+    @Test
+    fun 读取能看见老版本留下的同剧分裂键() {
+        val prefs = FakeIntPreferences()
+        prefs.putInt("ep:我不是大师", 11)
+        prefs.putInt("ep:我不是大师[全集]", 7)
+        val store = EpisodeIndexStore(prefs)
+        assertEquals(11, store.lastOf("我不是大师"))
+        assertEquals(11, store.lastOf("我不是大师[全集]"))
+    }
+
+    @Test
+    fun 启动合并分裂键取大并删旧键() {
+        val prefs = FakeIntPreferences()
+        prefs.putInt("ep:我不是大师", 11)
+        prefs.putInt("ep:我不是大师[全集]", 7)
+        prefs.putInt("eptotal:我不是大师[全集]", 20)
+        val store = EpisodeIndexStore(prefs)
+        store.mergeVariantKeys()
+        assertEquals(11, prefs.getInt("ep:我不是大师", -1))
+        assertEquals(20, prefs.getInt("eptotal:我不是大师", -1))
+        assertFalse(prefs.values.containsKey("ep:我不是大师[全集]"))
+        assertFalse(prefs.values.containsKey("eptotal:我不是大师[全集]"))
     }
 }

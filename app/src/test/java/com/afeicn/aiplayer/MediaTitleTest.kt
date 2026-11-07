@@ -211,4 +211,18 @@ class MediaTitleTest {
         // 空标题没有候选。
         assertTrue(MediaTitle.searchKeys("  ").isEmpty())
     }
+
+    @Test
+    fun 续播同剧判定只认画质完结标记() {
+        // 画质/完结类括号与尾部标记剥掉后算同一部剧。
+        assertTrue(MediaTitle.sameProgressSeries("我不是大师", "我不是大师[全集]"))
+        assertTrue(MediaTitle.sameProgressSeries("庆余年 第二季", "庆余年 第二季全"))
+        assertTrue(MediaTitle.sameProgressSeries("三体(高清)", "三体"))
+        assertTrue(MediaTitle.sameProgressSeries("三体【更新至12】", "三体"))
+        // 季名不是注解：不同季、以及「裸名 vs 带季名」都不算同一部。
+        assertFalse(MediaTitle.sameProgressSeries("庆余年[第一季]", "庆余年[第二季]"))
+        assertFalse(MediaTitle.sameProgressSeries("庆余年", "庆余年[第一季]"))
+        // 空标题永远不算同一部。
+        assertFalse(MediaTitle.sameProgressSeries("", ""))
+    }
 }

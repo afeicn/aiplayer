@@ -62,6 +62,31 @@ object MediaTitle {
         return left.isNotEmpty() && left == right
     }
 
+    /** 能当「画质/完结状态」注解的括号内容：`全集`、`高清`、`更新至12` 等。季名（`第一季`）不算。 */
+    private val ANNOTATION = Regex("""全集?|完整版?|高清|蓝光|HD|BD|TC|TS|\d{3,4}[Pp]|更新至?\d+""")
+
+    /**
+     * 续播进度用的比对核心：剥掉「画质/完结」类括号注解与尾部标记后归一化。
+     * `我不是大师[全集]` 与 `我不是大师` 归一到同一核心；
+     * `庆余年[第一季]` 与 `庆余年[第二季]` 括号里是季名，不剥，保持不同。
+     */
+    fun progressCore(raw: String): String {
+        var text = clean(raw)
+        text = BRACKET.replace(text) { match ->
+            val inner = match.value.substring(1, match.value.length - 1).trim()
+            if (ANNOTATION.matches(inner)) " " else match.value
+        }
+        text = TAIL_TAG.replace(text, "").trim()
+        return normalize(text)
+    }
+
+    /** 两个标题在续播进度上是否同一部剧：只差画质/完结标记算同一部，季名不同不算。 */
+    fun sameProgressSeries(a: String, b: String): Boolean {
+        val left = progressCore(a)
+        val right = progressCore(b)
+        return left.isNotEmpty() && left == right
+    }
+
     /** 去掉 `[全集]` / `（第一季）` / `【高清】` 这类型附加标记，得到剧名主干（仅用于匹配）。 */
     fun core(raw: String): String {
         var text = clean(raw)

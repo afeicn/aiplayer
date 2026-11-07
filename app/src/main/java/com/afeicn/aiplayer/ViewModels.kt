@@ -721,8 +721,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         val episodes = fetched.episodes
                         val total = episodes.maxOfOrNull { it.index } ?: 0
                         val target = AppContainer.playbackProgress.validatedLastEpisodeOf(play.title, total)
-                        val ep = episodes.firstOrNull { it.index == target } ?: episodes.firstOrNull()
-                            ?: return@withContext null
+                        val matched = episodes.firstOrNull { it.index == target }
+                        val ep = matched ?: episodes.firstOrNull() ?: return@withContext null
                         // 顺带给下载记录与「最近浏览」补海报（同一份页面 HTML，不二次抓取）。
                         fetched.page?.let { page ->
                             val poster = PosterFinder.find(page.body, page.url)
@@ -732,7 +732,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                         val stream = SubscriptionPipeline.resolveStream(ep.url) ?: return@withContext null
-                        AppContainer.playbackProgress.saveLastEpisode(vod.name, ep.index, total)
+                        // 目标集在源上找不到、退回第一集时不回写：别让「从头播」把「上次看到第N集」抹掉。
+                        if (matched != null || target == 0) {
+                            AppContainer.playbackProgress.saveLastEpisode(vod.name, ep.index, total)
+                        }
                         RecentResume(vod, networkStreamEntry(stream, vod.name, ep.index), ep.url)
                     }
                 }.getOrNull()

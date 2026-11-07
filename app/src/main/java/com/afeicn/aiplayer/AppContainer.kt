@@ -62,7 +62,16 @@ class PlaybackProgressStore(context: Context) {
         override fun putInt(key: String, value: Int) {
             prefs.edit().putInt(key, value).apply()
         }
+        override fun keys(): Set<String> = prefs.all.keys
+        override fun remove(key: String) {
+            prefs.edit().remove(key).apply()
+        }
     })
+
+    init {
+        // 老版本按「标题带不带 [全集]」落过两把进度键，互相看不见；启动时并成一把。
+        episodes.mergeVariantKeys()
+    }
 
     /**
      * 记一条续播位置。[synchronous] = true 时用 commit 落盘，给「马上可能被系统杀掉」的
