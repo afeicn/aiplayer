@@ -21,6 +21,7 @@
 - 状态：pending
 - 范围：app/src/main/java/com/afeicn/aiplayer/MainActivity.kt（离线 DetailScreen 装配 608-622 一带）、ui/Screens.kt（DetailScreen 剧集列表与状态徽标）、ViewModels.kt（剧集加载/在线 resolve）、必要时 OfflineLibrary/ContinueDownloadRules
 - 依据：用户原话「有一些集我没有下载，我也想点击了之后联网直接看……在那些卡片中应该展示出来，哪些是已经下载的，哪些是没有下载，但点击之后直接播放的」
-- 验证：（未跑）
-- 未验证：（未列）
+- 验证：2026-11-07 `./gradlew :app:assembleDebug :app:testDebugUnitTest` 退出码 0（全量 JVM 单测通过）；commit 9bb22fa
+- 未验证：详情页网格的真机交互（全剧集抓取、已下载离线播、未下载在线播、解析转圈）——用户自测；无新增 JVM 单测（改动在 Composable 层，取数链复用已测过的 EpisodeSheetViewModel）
 - 备注：与 T-0001 范围重叠（ViewModels.kt、MainActivity.kt），必须串行，T-0001 done 后再开工
+- 状态更新：2026-11-07 done（实现复用选集面板取数链；MainActivity 离线 DetailTarget 分支 + Screens.kt DetailScreen(series) 新参数 + DetailEpisodeCell）
