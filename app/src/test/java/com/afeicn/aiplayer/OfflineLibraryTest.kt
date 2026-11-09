@@ -437,4 +437,25 @@ class OfflineLibraryTest {
         assertEquals(0, index)
         assertEquals(listOf("b"), series.episodes.map { it.id })
     }
+
+    @Test
+    fun groupCompletedTasks_只收已完成并按剧名排序分组() {
+        val downloads = listOf(
+            dl(item("k1", "狂飙"), DownloadTaskState.COMPLETED, downloadedBytes = 100L),
+            dl(item("k2", "狂飙"), DownloadTaskState.COMPLETED, downloadedBytes = 200L),
+            dl(item("s1", "三体"), DownloadTaskState.COMPLETED, downloadedBytes = 300L),
+            dl(item("d1", "三体"), DownloadTaskState.DOWNLOADING)
+        )
+        val groups = OfflineLibrary.groupCompletedTasks(downloads)
+        // 未完成任务不进分组；组按清洗剧名排序；组内保持列表原序。
+        assertEquals(listOf("三体", "狂飙"), groups.map { it.first })
+        assertEquals(listOf("s1"), groups[0].second.map { it.item.id })
+        assertEquals(listOf("k1", "k2"), groups[1].second.map { it.item.id })
+    }
+
+    @Test
+    fun groupCompletedTasks_空列表返回空分组() {
+        assertEquals(emptyList<Pair<String, List<OfflineDownload>>>(),
+            OfflineLibrary.groupCompletedTasks(listOf(dl(item("x", "狂飙"), DownloadTaskState.FAILED))))
+    }
 }

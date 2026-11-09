@@ -198,6 +198,8 @@ private fun PlayerApp(activity: MainActivity) {
     var sheetMode by remember { mutableStateOf(EpisodeSheetMode.DOWNLOAD) }
     // 管理模式「删除选中」按下后置真，弹批量删除确认；确认才调 deleteSelected。
     var pendingSourceDeleteConfirm by remember { mutableStateOf(false) }
+    // 「删除整部」待确认：要删的下载 id 列表 + 体积文案（确认框文案用）。
+    var pendingEpisodeDelete by remember { mutableStateOf<Pair<List<String>, String>?>(null) }
     var query by remember { mutableStateOf("") }
     // 全局动效开关（系统动画缩放）；首页/发现页滚动状态提升到这一层，切页不丢滚动位置。
     val motionOn = rememberMotionEnabled()
@@ -468,10 +470,11 @@ private fun PlayerApp(activity: MainActivity) {
             }
         }
     }
-    BackHandler(page != Page.HOME || sheetTarget != null || showAddSource || pendingSourceDeleteConfirm) {
+    BackHandler(page != Page.HOME || sheetTarget != null || showAddSource || pendingSourceDeleteConfirm || pendingEpisodeDelete != null) {
         when {
             showAddSource -> showAddSource = false
             pendingSourceDeleteConfirm -> pendingSourceDeleteConfirm = false
+            pendingEpisodeDelete != null -> pendingEpisodeDelete = null
             page == Page.SOURCES && sourcesState.managing -> sourcesVm.exitManage()
             sheetTarget != null -> sheetTarget = null
             else -> goBack()
@@ -647,7 +650,11 @@ private fun PlayerApp(activity: MainActivity) {
                                 }
                             }
                         },
-                        onSelectEpisodes = { openSheet(SheetTarget.Continue(target.series), EpisodeSheetMode.DOWNLOAD) }
+                        onSelectEpisodes = { openSheet(SheetTarget.Continue(target.series), EpisodeSheetMode.DOWNLOAD) },
+                        onDeleteSeries = {
+                            pendingEpisodeDelete = target.series.episodes.map { it.id } to
+                                OfflineDownloadRules.formatBytes(target.series.episodes.sumOf { it.sizeBytes })
+                        }
                     )
                 }
                 null -> page = Page.HOME
@@ -668,6 +675,11 @@ private fun PlayerApp(activity: MainActivity) {
                         val (entries, _) = offlineQueue(series)
                         openPlayer(entries, index, SheetTarget.Continue(series))
                     }
+                },
+                onDeleteSeries = { _, ids ->
+                    pendingEpisodeDelete = ids to OfflineDownloadRules.formatBytes(
+                        downloads.filter { it.item.id in ids }.sumOf { OfflineSelectionRules.sizeBytes(it) }
+                    )
                 }
             )
             Page.SOURCES -> SourcesScreen(
@@ -774,6 +786,22 @@ private fun PlayerApp(activity: MainActivity) {
             onConfirm = {
                 sourcesVm.deleteSelected()
                 pendingSourceDeleteConfirm = false
+            },
+            dismissText = "取消"
+        )
+    }
+    pendingEpisodeDelete?.let { (ids, sizeText) ->
+        SoftDialog(
+            onDismissRequest = { pendingEpisodeDelete = null },
+            title = DestructiveCopy.deleteEpisodesTitle(ids.size),
+            text = { Text(DestructiveCopy.deleteEpisodesBody(ids.size, sizeText)) },
+            confirmText = "删除",
+            onConfirm = {
+                downloadsVm.removeBatch(ids)
+                pendingEpisodeDelete = null
+                // 从离线详情页发起的：这部剧已经没了，退回它来的那一页。
+                if (page == Page.DETAIL) goBack()
+                scope.launch { snackbar.showSnackbar(DestructiveCopy.deletedEpisodeCountToast(ids.size)) }
             },
             dismissText = "取消"
         )

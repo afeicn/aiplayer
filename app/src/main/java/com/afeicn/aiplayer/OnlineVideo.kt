@@ -270,18 +270,21 @@ object SourceHealthPolicy {
     const val THRESHOLD_LONG_TERM = 9
     const val COOLDOWN_30MIN_MS = 30L * 60L * 1000L
     const val COOLDOWN_24H_MS = 24L * 60L * 60L * 1000L
+    const val COOLDOWN_7D_MS = 7L * 24L * 60L * 60L * 1000L
 
     /** 成功一次即清零：连续失败计数与冷却全部复位。 */
     fun recordSuccess(now: Long): SourceHealth = SourceHealth(lastSuccessAt = now)
 
-    /** 失败累加，达到阈值进入对应阶梯冷却；长期冷却用 Long.MAX_VALUE 表示。 */
+    /** 失败累加，达到阈值进入对应阶梯冷却；9 次起进 7 天长冷却，到期自动重试（再失败再冷却 7 天）。 */
     fun recordFailure(now: Long, health: SourceHealth): SourceHealth {
         val failures = health.consecutiveFailures + 1
         val cooldownUntil = when {
             failures < THRESHOLD_30MIN -> 0L
             failures < THRESHOLD_24H -> now + COOLDOWN_30MIN_MS
             failures < THRESHOLD_LONG_TERM -> now + COOLDOWN_24H_MS
-            else -> Long.MAX_VALUE
+            // 曾是 Long.MAX_VALUE：冷却源不参与搜索，计数就永远等不到成功清零——
+            // 站点几天攒够 9 次失败（常见 403/超时）就被永久锁死，只能手动恢复。改 7 天退避让它能自愈。
+            else -> now + COOLDOWN_7D_MS
         }
         return health.copy(
             consecutiveFailures = failures,

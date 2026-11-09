@@ -186,6 +186,16 @@ object OfflineLibrary {
             .sortedBy { it.title.lowercase() }
 
     /**
+     * 下载管理「已完成」页签按剧分组：只取已完成任务，按清洗后剧名聚拢（口径同 [groupByTitle]），
+     * 组内保持下载列表原序。给「按剧整体删除」用。
+     */
+    fun groupCompletedTasks(downloads: List<OfflineDownload>): List<Pair<String, List<OfflineDownload>>> =
+        downloads.filter { it.state == DownloadTaskState.COMPLETED }
+            .groupBy { MediaTitle.clean(it.item.title) }
+            .toList()
+            .sortedBy { it.first.lowercase() }
+
+    /**
      * 下载管理里点开某条已完成任务：返回它所属的整剧（只含已完成集，排序同 [groupByTitle]）
      * 与这集在队列里的起点下标。同一集多源重复、被 [dedupe] 合并掉的记录点不到时，
      * 退回「只播这一集」的队列（下标 0）。

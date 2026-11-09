@@ -54,6 +54,28 @@ class SourceHealthPolicyTest {
     }
 
     @Test
+    fun ninthFailureCooldownIsSevenDays() {
+        val health = fail(9)
+        assertEquals(t0 + SourceHealthPolicy.COOLDOWN_7D_MS, health.cooldownUntil)
+    }
+
+    @Test
+    fun longTermCooldownExpiresSoSourceCanRetry() {
+        // 曾经 9 次失败是永久冷却：冷却源不参与搜索，就永远攒不到成功清零，自锁死。
+        // 改 7 天退避后到期必须能重新参与搜索。
+        val health = fail(9)
+        assertTrue(SourceHealthPolicy.isCoolingDown(health, t0 + SourceHealthPolicy.COOLDOWN_7D_MS - 1))
+        assertFalse(SourceHealthPolicy.isCoolingDown(health, t0 + SourceHealthPolicy.COOLDOWN_7D_MS + 1))
+    }
+
+    @Test
+    fun tenthFailureStaysOnSevenDayCooldown() {
+        val health = fail(10)
+        assertEquals(SourceCooldownTier.LONG_TERM, SourceHealthPolicy.tier(health, t0))
+        assertEquals(t0 + SourceHealthPolicy.COOLDOWN_7D_MS, health.cooldownUntil)
+    }
+
+    @Test
     fun cooldownExpiresAfterDeadline() {
         val health = fail(3)
         val after = t0 + SourceHealthPolicy.COOLDOWN_30MIN_MS + 1

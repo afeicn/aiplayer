@@ -379,7 +379,7 @@ fun DiscoverScreen(
                     }
                 } else {
                     recommendationItems(state, emptyHint = "订阅源这次没返回推荐，直接搜一个关键词试试",
-                        onQuery = onQuery, onOpenResult = onOpenResult)
+                        onOpenResult = onOpenResult)
                 }
                 item { Spacer(Modifier.height(6.dp)) }
             } else {
@@ -410,7 +410,8 @@ fun DiscoverScreen(
                 if (state.error != null) {
                     item { Text(state.error!!, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 }
-                if (state.failedSources > 0 && state.results.isNotEmpty()) {
+                if (state.failedSources > 0) {
+                    // 结果空更要说：全部源冷却/失败时只留一句「没搜到」，用户分不清是没内容还是源挂了。
                     item {
                         Text("${state.failedSources} 个源本次搜索失败，结果可能不全",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
@@ -440,10 +441,12 @@ fun DiscoverScreen(
                         }
                     }
                     // 没搜到不等于没内容：下面照样给推荐，用户不至于撞墙退出。
-                    recommendationItems(state, emptyHint = null, onQuery = onQuery, onOpenResult = onOpenResult)
+                    recommendationItems(state, emptyHint = null, onOpenResult = onOpenResult)
                 }
                 items(state.results) { vod ->
-                    VodRow(vod, onClick = { onQuery(vod.name); onOpenResult(vod) })
+                    // 不往搜索框写全名：「三体[第一季全]」这类带标记全名在源上常搜不到，
+                    // 返回时发现页会停在「query 非空但从没搜过」的假空态，像是订阅源搜不动了。
+                    VodRow(vod, onClick = { onOpenResult(vod) })
                 }
             }
         }
@@ -458,7 +461,6 @@ fun DiscoverScreen(
 private fun LazyListScope.recommendationItems(
     state: SearchUiState,
     emptyHint: String?,
-    onQuery: (String) -> Unit,
     onOpenResult: (AggregatedVod) -> Unit
 ) {
     if (state.noEnabledSources) return
@@ -476,7 +478,7 @@ private fun LazyListScope.recommendationItems(
         }
     }
     items(state.recommendations) { vod ->
-        VodRow(vod, onClick = { onQuery(vod.name); onOpenResult(vod) })
+        VodRow(vod, onClick = { onOpenResult(vod) })
     }
     val hint = emptyHint
     if (nothingToShow && hint != null) {
@@ -570,7 +572,9 @@ fun DetailScreen(
     // 正在联网解析播放地址的集号（null = 没有）：该格显示转圈。
     resolvingEpisode: Int? = null,
     // 点没下载的集：联网解析后直接播（队列只有这一集）。
-    onEpisodeOnline: (EpisodeLink) -> Unit = {}
+    onEpisodeOnline: (EpisodeLink) -> Unit = {},
+    // 「删除整部」入口（null = 不提供）：确认后一次删掉这部剧的全部离线缓存。
+    onDeleteSeries: (() -> Unit)? = null
 ) {
     // 简介：优先读下载记录落库的 blurb（下载/自愈时提取）；没有才凭详情页地址懒抓一次，失败/为空整块不出现。
     var blurb by remember(series.title) { mutableStateOf(series.blurb) }
@@ -598,6 +602,19 @@ fun DetailScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryPill("继续播放", Icons.Default.PlayArrow, onPlay, Modifier.weight(1f))
                     SecondaryPill(ContinueDownloadRules.LABEL, Icons.Default.FileDownload, onSelectEpisodes, Modifier.weight(1f))
+                }
+                onDeleteSeries?.let {
+                    // 追完的剧在这一次删整部，不用去下载管理逐集点垃圾桶。
+                    TextButton(onClick = it) {
+                        Icon(Icons.Default.DeleteOutline, null, Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "删除整部（${series.episodes.size} 集 · " +
+                                "${OfflineDownloadRules.formatBytes(series.episodes.sumOf { it.sizeBytes })}）",
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1095,7 +1112,9 @@ fun DownloadsScreen(
     onRetry: (OfflineDownload) -> Unit,
     onDelete: (String) -> Unit,
     // 已完成任务点一下直接进播放页（队列取同剧已下载集，起点是这一集）。
-    onOpen: (OfflineDownload) -> Unit
+    onOpen: (OfflineDownload) -> Unit,
+    // 分组头「删除整部」：把剧名和这一组的下载 id 交给上层弹确认框。
+    onDeleteSeries: (String, List<String>) -> Unit = { _, _ -> }
 ) {
     var filter by remember { mutableIntStateOf(0) }
     val visibleAll = downloads.filterNot { it.item.id in pendingRemoval }
@@ -1130,13 +1149,35 @@ fun DownloadsScreen(
                     }
                 }
             }
-            items(visible, key = { it.item.id }) { task ->
-                DownloadRow(task,
-                    onOpen = { onOpen(task) },
-                    onPause = { onPause(task.item.id) },
-                    onResume = { onResume(task.item.id) },
-                    onRetry = { onRetry(task) },
-                    onDelete = { onDelete(task.item.id) })
+            if (filter == 1) {
+                // 「已完成」按剧分组：组头一次删整部，逐行垃圾桶仍保留（只删单集走 5 秒撤销）。
+                OfflineLibrary.groupCompletedTasks(visible).forEach { (title, tasks) ->
+                    item(key = "series-$title") {
+                        SeriesGroupHeader(
+                            title = title,
+                            label = "${tasks.size} 集 · " +
+                                OfflineDownloadRules.formatBytes(tasks.sumOf { OfflineSelectionRules.sizeBytes(it) }),
+                            onDeleteSeries = { onDeleteSeries(title, tasks.map { it.item.id }) }
+                        )
+                    }
+                    items(tasks, key = { it.item.id }) { task ->
+                        DownloadRow(task,
+                            onOpen = { onOpen(task) },
+                            onPause = { onPause(task.item.id) },
+                            onResume = { onResume(task.item.id) },
+                            onRetry = { onRetry(task) },
+                            onDelete = { onDelete(task.item.id) })
+                    }
+                }
+            } else {
+                items(visible, key = { it.item.id }) { task ->
+                    DownloadRow(task,
+                        onOpen = { onOpen(task) },
+                        onPause = { onPause(task.item.id) },
+                        onResume = { onResume(task.item.id) },
+                        onRetry = { onRetry(task) },
+                        onDelete = { onDelete(task.item.id) })
+                }
             }
             item {
                 Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
@@ -1148,6 +1189,28 @@ fun DownloadsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 「已完成」按剧分组的组头：剧名 + 集数体积 + 一次删整部的垃圾桶。 */
+@Composable
+private fun SeriesGroupHeader(title: String, label: String, onDeleteSeries: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    Surface(color = palette.surfaceVariant, shape = cardShape) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label, fontSize = 12.sp, color = palette.onSurfaceVariant)
+            }
+            IconButton(onClick = onDeleteSeries, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.DeleteOutline, contentDescription = "删除整部",
+                    modifier = Modifier.size(18.dp), tint = palette.onSurfaceVariant)
             }
         }
     }

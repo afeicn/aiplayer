@@ -58,5 +58,33 @@
   - ep=1 之后离线续播 exact(1) 命中 → 每次进都是第 1 集，自持循环。这就是「回归通过后用户再犯」的原因：我的复现路径从不经过在线分支，没触发破坏。
   - 首页大卡离线匹配只认 homeState.series（发布自下载库），冷启动窗口期 series 未发布 → 离线剧《余红旧事》(recent playUrl 为空)被路由到在线搜索续播，事故入口。
 - 方案要点：sanitized 只校验不回写归零、eptotal 写入单调增；resumeFromVod 目标集缺失时起播就近的更新一集（纯函数化）而非第 1 集；onPlayRecent 对 playUrl 为空的记录优先现场从 OfflineDownloadManager.downloads.value 构离线队列，库里确无该剧才转在线
-- 验证：（未跑）
-- 未验证：（未列）
+- 验证：2026-11-08 `./gradlew :app:assembleDebug :app:testDebugUnitTest` 退出码 0（EpisodeIndexStoreTest 13/13 含改写用例「脏值按零处理但不回写」「小总集数不覆盖大总集数」，PlaybackProgressRulesTest 17/17 含 4 例在线就近选集）；commit 9129b75
+- 未验证：真机回归（手机 adb 掉线未装机）；装机后需按用户原操作序列复测一次
+
+### T-0005 · 修复订阅源搜索「静默失效」三处：假空态、冷却源零提示、永久冷却自锁死
+
+- 提出：2026-11-09
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：done
+- 范围：ui/Screens.kt（结果/推荐卡片点击不再写 query；源失败提示不再要求结果非空）、OnlineVideo.kt（SourceHealthPolicy 长期冷却 Long.MAX_VALUE → 7 天退避）；测试 SourceHealthPolicyTest.kt
+- 依据：用户原话「现在的订阅源不能搜索了」。真机截图：搜「三体[第一季全]」返回「这个关键词没搜到作品」，而推荐区在展示这部剧。调查结论（两条独立成因）：
+  - 主因是假空态：点推荐/结果卡片只 `onQuery(vod.name)`+`onOpenResult`（Screens.kt:446/479），从不发起搜索；从详情页返回不清 query（MainActivity.kt:356 goBack→detailOrigin），回页后 query 非空但 results 是初始空列表 → 渲染成「没搜到作品」。历史词/热搜 chip 是 onQuery+onSearch 两连（:305/:337），对比即知卡片路径漏了 onSearch。
+  - 次因是源健康自锁死：连续失败 3/6/9 次进 30min/24h/永久冷却（OnlineVideo.kt:278-285，9 次起 Long.MAX_VALUE），冷却源不参与搜索（CrossSourceSearch.kt:531）→ 计数永远等不到 recordSuccess 清零，只能去源管理手动恢复；且 skippedSourcesNote（ViewModels.kt:205）只查封锁/挑战冷却不查健康冷却、「N 个源本次搜索失败」只在结果非空时显示（Screens.kt:413）——全部源冷却时界面就是一句「没搜到」。
+- 方案要点：①卡片点击只 onOpenResult 不改 query；②skippedSourcesNote 并入健康冷却源（「host 网络异常（连续失败 N 次），暂时跳过」），failedSources 提示去掉「结果非空」前提；③永久冷却改 7 天退避，到期自动重试，再失败再进 7 天
+- 验证：2026-11-09 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 646 用例 0 失败；SourceHealthPolicyTest 11/11，含新增 3 例：连续 9 次失败冷却恰 7 天、冷却到期可重试、第 10 次失败仍 7 天退避）
+- 未验证：假空态修复（卡片点击不写 query）与「冷却源暂时跳过」提示都在 Composable/VM 层，无 JVM 单测；搜索链路真机回归由用户自测
+- 状态更新：2026-11-09 done（ViewModels.kt 的 skippedSourcesNote 也在改动范围内，登记时漏写，实现按方案①②③落地）
+
+### T-0006 · 离线缓存按剧整体删除：详情页「删除整部」+ 下载管理「已完成」按剧分组
+
+- 提出：2026-11-09
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：done（与 T-0005 范围重叠 Screens.kt/MainActivity.kt，串行在其后）
+- 范围：ui/Screens.kt（离线 DetailScreen 加「删除整部（N 集 · X GB）」、DownloadsScreen 已完成页签按剧分组带剧级删除）、MainActivity.kt（批量删除确认 SoftDialog、确认后 removeBatch）、ViewModels.kt（DownloadsViewModel.removeBatch）、OfflineLibrary.kt（groupCompletedTasks 纯函数）；测试 OfflineLibraryTest.kt
+- 依据：用户原话「删除不能按照剧集整体删除，一集一集删很麻烦」。现状唯一删除入口是下载管理每行垃圾桶（逐集）；DestructiveActions 的批量策略/文案/OfflineSelection 均已实现有单测但 UI 无调用点。业界对照：Netflix/爱奇艺走「剧级一次删+确认」与「分组管理」，本 app 已按剧聚合卡片，剧级入口最贴合。
+- 方案要点：批量删除按既有策略走 CONFIRM_DIALOG（DestructiveCopy.deleteEpisodesTitle/Body），单集删保持 5 秒撤销；确认文案带集数与体积（「将删除 N 集离线缓存，共 X GB」）；删除整部后从详情页返回
+- 验证：2026-11-09 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 646 用例 0 失败；OfflineLibraryTest 35/35，含新增 2 例：groupCompletedTasks 只收已完成按剧名排序分组、空输入返回空）
+- 未验证：详情页「删除整部」入口、确认对话框、下载管理「已完成」分组渲染都在 Composable/MainActivity 层，无 JVM 单测；真机按剧整体删除的操作由用户自测
+- 状态更新：2026-11-09 done（实现按方案落地；与 T-0005 同一 commit）

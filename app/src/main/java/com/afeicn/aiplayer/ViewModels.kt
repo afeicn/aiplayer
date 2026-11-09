@@ -199,7 +199,9 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 本次搜索被跳过的源：站方封锁的给 `witzsb.com 站方封锁，无法访问`，
-     * Cloudflare 挑战失败冷却中的给 `booksru.net 需要验证，暂时跳过`。
+     * Cloudflare 挑战失败冷却中的给 `booksru.net 需要验证，暂时跳过`，
+     * 健康度阶梯冷却的给 `x.com 网络异常（连续失败 N 次），暂时跳过`——
+     * 缺这一条时全部源冷却，界面只剩一句「没搜到」，用户看不出源被跳过了。
      * 只汇报启用中的源，未启用的不打扰用户。
      */
     private fun skippedSourcesNote(): String? {
@@ -207,9 +209,11 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         return AppContainer.sourceStore.sources()
             .filter { it.enabled }
             .mapNotNull { source ->
-                AppContainer.sourceStatusStore.skipReason(source, now)?.let { reason ->
-                    "${SourceStatusRules.hostOf(source.normalizedBase)} $reason"
-                }
+                val health = AppContainer.sourceStore.health(source.id)
+                val reason = AppContainer.sourceStatusStore.skipReason(source, now)
+                    ?: if (SourceHealthPolicy.isCoolingDown(health, now))
+                        "网络异常（连续失败 ${health.consecutiveFailures} 次），暂时跳过" else null
+                reason?.let { "${SourceStatusRules.hostOf(source.normalizedBase)} $it" }
             }
             .distinct()
             .takeIf { it.isNotEmpty() }
@@ -528,6 +532,9 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun remove(id: String) = OfflineDownloadManager.removeWithUndo(AppContainer.appContext, id)
     fun undoRemove(id: String) = OfflineDownloadManager.undoRemove(id)
+
+    /** 按剧整体删除（确认对话框之后调用）：逐条立即删除，不走单集那 5 秒撤销窗口。 */
+    fun removeBatch(ids: List<String>) = ids.forEach { OfflineDownloadManager.remove(AppContainer.appContext, it) }
 
     fun setAllowMobileData(value: Boolean) {
         AppContainer.downloadPrefs.setAllowMobileData(value)
