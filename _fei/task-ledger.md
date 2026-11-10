@@ -114,3 +114,28 @@
 - 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 648 用例 0 失败、2 跳过；SourceHealthPolicyTest 13/13，含新增 2 例：Long.MAX_VALUE 折算为「最后一次失败 + 7 天」且到期后可搜索、无失败时间的老数据视为已过期）
 - 未验证：迁移只在 JVM 单测里用造的 SourceHealth 验证过；真机上把 6v 源从永久冷却里放出来、搜索是否真能出结果由用户装新版后自测
 - 状态更新：2026-11-10 done
+
+### T-0009 · 重新探测成功后要清掉源健康度，否则「探测通过」仍显示不可用、搜索照旧跳过
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：in-progress
+- 范围：ViewModels.kt（saveProbed 成功分支调 recover）
+- 依据：用户原话「重新探测完，还是显示不可用」。设备取证：探测后该源 enabled=true（说明探测通过了、规则已存），但 online_source_health.xml 里仍是 consecutiveFailures=12、cooldownUntil=Long.MAX_VALUE——saveProbed 成功分支只 save 源与规则，从没清零健康度；`fun recover(id)` 定义了但全仓没有调用点。结果：探测通过 → 状态栏仍「长期不可用 · 连续失败 12 次」，搜索仍按冷却跳过。
+- 方案要点：saveProbed 成功分支 save 之后调现成的 recover(source.id)（清健康度 + 清站方封锁冷却 + refresh），复用而不是再写一套清零
+- 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 648 用例 0 失败、2 跳过；`:app:compileDebugKotlin`、`:app:testDebugUnitTest` 均实际执行）
+- 未验证：改动在 ViewModel 层（saveProbed 调 recover），无 JVM 单测覆盖；真机上「重新探测→状态变可用→能搜出结果」由用户装新版后自测
+- 状态更新：2026-11-10 done
+
+### T-0010 · 重新探测失败会把原本启用的源改成停用
+
+- 提出：2026-11-10
+- 环节：待定
+- 负责：用户决策
+- 状态：pending（blocked on 用户决策：重探失败是否保留原启用状态）
+- 范围：ViewModels.kt（saveProbed 失败分支 save(source.copy(enabled = false))）
+- 依据：查 T-0009 时发现：对已存在且启用的源点「重新探测」，一次网络抖动就会把源存成停用，用户看到的是「源被关掉了」而不是「这次探测失败」。
+- 方案要点：重探失败（isNew=false）保留原 enabled；新添加的仍存为停用
+- 验证：（未跑）
+- 未验证：（未列）

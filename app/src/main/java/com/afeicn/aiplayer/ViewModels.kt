@@ -1003,6 +1003,9 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (outcome != null && outcome.success && outcome.rule != null) {
             AppContainer.sourceStore.save(source.copy(searchRule = outcome.rule, enabled = true))
+            // 探测通过说明源此刻可用：连续失败计数与冷却不清掉，状态栏还是会挂着
+            // 「长期不可用」，搜索也照旧按冷却跳过这个源。
+            recover(source.id)
             val from = if (outcome.aiAssisted) "AI 提的入口，实测返回 ${outcome.itemCount} 条"
             else "试搜返回 ${outcome.itemCount} 条"
             val note = if (addressInfo.isSiteRoot) "" else "（已按站点根 ${addressInfo.siteBase} 保存）"
