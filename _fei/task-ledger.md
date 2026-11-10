@@ -307,3 +307,25 @@
 - 未验证：真机（用户自测）。元数据源挂了 / 断网时的表现只做了单测级验证（`fetcher` 抛异常 → 只当没海报并进 1 小时冷却，列表照常用原站图 / 占位图），没在模拟器上真拔网线跑一趟；备用线路 `playUrls / playFrom / episodeCount` 存了没用（下一版接线路时才读）；元数据源多于一个时的顺序试法只到单测（两个地址、第一个匹配上就不再打第二个）。
 - 备注：①补图完全在 ViewModel 层，`poster()` 任何失败都只返回空串，因此「源挂了整页仍能搜」是靠不 patch 实现的，没有额外降级代码；②详情页 `openDetails` 里 `recordView` 记的仍是点开那一刻的封面（海报后到时靠 `HomeViewModel.backfillMissingCovers` 自愈），这条与 T-0013 的最近浏览补图是同一条路径；③`EpisodeTitleRules` 那三个 token 表是为海报补的，改名（T-0018）共用它们，因此文件名里的 `正片 / 国产剧 / 第N集` 也不会再出现——已整理过（`tidiedAt > 0`）的老记录不回头重改。
 - 状态更新：2026-11-10 done（735 单测 0 失败；真实搜索四张截图 + prefs 命中统计；过程中抓到并修掉三处关键词切分缺陷与一处同名不同年的错贴）
+
+### T-0020 · 搜索结果卡海报贴到卡片最左边（上下圆角切齐），占位块换成生成底图
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码 + 模拟器深浅两套主题截图 + 局部放大核对圆角）
+- 状态：done
+- 范围：app/src/main/res/drawable-nodpi/poster_placeholder.webp（新增，16K）、ui/Components.kt（`cardCorner` 从 `cardShape` 里提出来、`CoverPlaceholder` 换成底图 + 渐变遮罩、`VodRow` 海报贴左且高度跟随卡片）
+- 依据：用户原话两句——「你站位图也做一个好看一点的，你用 image 2.1 生图，生成一个好看一点的站位图，也别空着」；「第一张好看，但是你要顶着搜索结果区块的左侧，不能再留一条背景色，它就很难看…要把海报顶着最左侧边，然后上下用圆角切一下」
+- 方案要点：
+  ①贴左：`Row` 上去掉 `padding(start = 12.dp)`，海报左边那条 12dp 的卡片底色就没了。整行仍是 `.clip(cardShape)`，海报自己的 `clip` 只负责切右边两个角（8dp），左上 / 左下给 `cardCorner`，与卡片角同心（同圆心同半径，所以不会在海报角和卡片角之间露白缝）。为此把 `val cardShape = RoundedCornerShape(18.dp)` 拆成 `cardCorner = 18.dp` + `cardShape = RoundedCornerShape(cardCorner)`——两处半径各写一遍迟早对不上。
+  ②海报高度：只贴左还不够。带来源圆点的那几张卡片约 148dp 高，海报若还是固定 120dp，就等于把「一条背景色」从左边搬到了上下两条。改成海报高度 = `max(120dp, 文字列实测高)`：`Modifier.onSizeChanged` 挂在文字列上（列高只由内容决定，与海报高度互不牵引，不会成环；挂整行就成环——海报越高→行越高→海报越高）。宽度仍 84dp、`ContentScale.Crop` 只裁不拉伸。仍不能用 `IntrinsicSize.Min`（Coil 的 SubcomposeLayout 被问内在尺寸会崩），`matchParentSize` 是 BoxScope 的、且给松约束。文字列左内边距 12→14dp（海报右角切了 8dp，12dp 看着偏挤）。点击区没动：`clickable` 还挂在整行。
+  ③占位底图：Qwen-Image 2.1 生成的 `qwen21_00168_.png`（768×1344，PNG 732K）→ `sips -Z 1260` 缩到 720×1260 → `cwebp -q 90` = **16K**，落 `drawable-nodpi/poster_placeholder.webp`（与既有 `noresult.webp` 等同一目录同一套路），APK 仍 24M。`CoverPlaceholder` 改成 `Image(Crop)` 铺满 + 一层 `verticalGradient`（顶部 10% 深、中段透明、底部 35% 深）保证压字可读。三条「没有图」的路（URL 为空 / Coil 加载失败 / 元数据源没命中）都落到这一张，同页不混两种占位。
+- 验证：`:app:assembleDebug` + `:app:testDebugUnitTest --rerun-tasks` → 735 tests / 0 failures / 2 skipped（这次没加单测：改的是布局与资源，规则层一行没动）。模拟器 compat_api33（1080×2400，density 420）：
+  - `poster_flush_douluo.png`：搜「斗罗大陆」，`1.0 已完结 斗罗大陆电视剧 国产剧`、`1.0 第40集完结 斗罗大陆 国产剧` 的海报顶到卡片最左沿，左边无底色条；`0.0 已完结 斗罗大陆9528`、`2`、`2.0 已完结 斗罗大陆2021`（元数据站拒贴）三张显示新底图。
+  - `poster_flush_corner_zoom.png`：局部 3 倍放大，海报左上 / 左下被卡片 18dp 圆角切齐，右上 / 右下 8dp，与卡片角之间无白缝。
+  - `poster_placeholder_home.png`：首页大卡（350dp 全宽）与「最近浏览」小卡（56×74）也走同一张底图，大卡里 Crop 取中段（胶片盘上半 + 霓虹勾边），标题压在其上仍可读。
+  - 浅色主题另截一张核对（`cmd uimode night no`）：底图是深色，落在白色卡片上像一张真海报，圆角切割一致；已切回深色。
+  - 海报仍是共享元素：点开在线详情页，圆角小海报飞到整幅直角海报、落地正常（截图未入库）。
+- 未验证：`MiniSeriesCard`（首页横滑小卡）的海报右两角仍是直角，本次按要求只改搜索结果卡；占位底图在 720×1260 用于 945px 宽的首页大卡是 1.3 倍放大，肉眼没看出颗粒，没做像素级对比。
+- 备注：①占位底图 720×1260（0.571）与卡片海报位 84×~148dp（0.57）几乎同比例，Crop 基本不裁；②`cardHeight` 初值 120dp，首帧测完文字列再校正一次——行高本来就由较高的那一栏决定，所以卡片不会跳一下；③资源用 `drawable-nodpi` 而不是 `drawable-xxhdpi`：显示尺寸全靠修饰符给，nodpi 不参与密度缩放，与既有三张 empty-state 一致。
+- 状态更新：2026-11-10 done（735 单测 0 失败；海报贴左 + 圆角切齐、占位底图 732K→16K）

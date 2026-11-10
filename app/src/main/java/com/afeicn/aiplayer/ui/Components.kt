@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -45,7 +46,10 @@ import com.afeicn.aiplayer.R
 import com.afeicn.aiplayer.SearchCardFacts
 import com.afeicn.aiplayer.SourceHit
 
-val cardShape = RoundedCornerShape(18.dp)
+// 海报要贴着卡片左沿画，卡片半径单独留一个口：贴边那张图的左上左下必须跟它同一个值，
+// 各写一遍迟早对不上（对不上就是海报角和卡片角之间露白缝）。
+val cardCorner = 18.dp
+val cardShape = RoundedCornerShape(cardCorner)
 val heroShape = RoundedCornerShape(26.dp)
 
 /**
@@ -132,20 +136,30 @@ fun CoverImage(url: String, description: String, modifier: Modifier = Modifier) 
     }
 }
 
+/**
+ * 没海报时的底图（Qwen-Image 2.1 生成的胶片盘，`drawable-nodpi/poster_placeholder.webp`）。
+ *
+ * 三种「没有图」都落到这一张：URL 为空、图床加载失败、元数据源没命中。表现必须一致，
+ * 否则同一页里两种占位块混着，看着像坏了。
+ */
 @Composable
 private fun CoverPlaceholder(modifier: Modifier = Modifier) {
-    val palette = MaterialTheme.colorScheme
     Box(
         // 两个方向都要填：卡片里的占位块走 matchParentSize，那给的是松约束，
-        // 只 fillMaxWidth 的话高度会退回图标自身大小，占位块缩成中间一小块。
+        // 只 fillMaxWidth 的话高度会退回图片自身比例，占位块缩成中间一小块。
         modifier.fillMaxWidth().fillMaxHeight()
-            .background(Brush.linearGradient(listOf(palette.surfaceVariant, palette.primaryContainer.copy(alpha = .55f)))),
-        contentAlignment = Alignment.Center
+            .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Icon(
-            Icons.Default.Movie, null,
-            tint = palette.onSurfaceVariant.copy(alpha = .6f),
-            modifier = Modifier.size(34.dp)
+        Image(
+            painterResource(R.drawable.poster_placeholder), null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        // 底图四周压一层轻暗渐变：卡片上偶尔要压字（大卡标题、返回钮），压暗了对比才够。
+        Box(
+            Modifier.fillMaxSize().background(Brush.verticalGradient(
+                0f to Color(0x1A05081A), 0.5f to Color.Transparent, 1f to Color(0x5905081A)
+            ))
         )
     }
 }
@@ -417,8 +431,13 @@ fun VodRow(
     // 键只用片名，海报贴回来那次重组不再重复触发。
     LaunchedEffect(vod.name) { if (vod.pic.isBlank()) onNeedPoster(vod) }
     val palette = MaterialTheme.colorScheme
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val posterWidth = 84.dp
-    val posterHeight = 120.dp
+    val posterMinHeight = 120.dp
+    // 海报顶到卡片左沿，高度就得跟卡片一样，否则上下又各露出一条卡片底色。
+    // 测的是文字列而不是整行：文字列的高度只由内容决定，和海报高度互不牵引；
+    // 测整行就成了回环（海报越高→行越高→海报越高），实测会抖。
+    var cardHeight by remember { mutableStateOf(posterMinHeight) }
     val episodes = SearchCardFacts.episodeLabel(vod)
     // remarks 已经拿去显示集数就不再重复一遍；「HD」「完结」这类不带集数的 remarks 照旧进元信息
     val remarkAsMeta = vod.remarks.takeIf {
@@ -427,21 +446,27 @@ fun VodRow(
     val meta = listOf(vod.year, vod.area, remarkAsMeta).filter { it.isNotBlank() }.joinToString(" · ")
     val sources = vod.hits.distinctBy { it.source.id }
     val dotColors = sourceDotColors(sources)
-    // 海报固定 84×120dp（接近 2:3 竖版，Crop 只裁不拉伸），卡片高度取海报与文字列里较高的那个。
+    // 海报贴卡片最左边（左边不留一条底色），左上左下跟着卡片半径切、右上右下另给一档。
+    // 整行先 clip(cardShape)，海报自己的 clip 只是把右边两个角切出来，左边两角与卡片角同心。
     // 这里不能用 IntrinsicSize.Min，也不能 matchParentSize：Coil 的 AsyncImage 底层是
     // SubcomposeLayout，被问内在尺寸会直接崩；matchParentSize 给的是松约束，
     // 图会按自身比例缩放，贴不到卡片上下沿（都在模拟器上实测过）。
     Row(
         Modifier.fillMaxWidth().clip(cardShape).background(palette.surface)
-            .clickable(onClick = onClick)
-            .padding(start = 12.dp),
+            .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CoverImage(vod.pic, "${vod.name}海报",
-            Modifier.width(posterWidth).height(posterHeight).clip(RoundedCornerShape(8.dp))
+            Modifier.width(posterWidth).height(cardHeight)
+                .clip(RoundedCornerShape(topStart = cardCorner, topEnd = 8.dp,
+                    bottomEnd = 8.dp, bottomStart = cardCorner))
                 .posterSharedElement(posterKey(vod.name)))
         Column(
-            Modifier.weight(1f).padding(start = 12.dp, end = 10.dp).padding(vertical = 10.dp),
+            Modifier.weight(1f)
+                .onSizeChanged { size ->
+                    cardHeight = posterMinHeight.coerceAtLeast(with(density) { size.height.toDp() })
+                }
+                .padding(start = 14.dp, end = 10.dp).padding(vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // 长标题最多两行完整显示，不再截成一句半
