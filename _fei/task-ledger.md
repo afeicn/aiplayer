@@ -153,3 +153,16 @@
 - 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 652 用例 0 失败、2 跳过；EpisodeListTest 26/26，新增 4 例：booksru 12+4 结构解析出 12 集、整页同模板不清空、不同模板不足 3 条不丢、同模板判定四种边界）。另用 Python 按同样规则跑真实页面 fc.html：候选 44 条（8 条推荐同模板）→ 过滤后 36 条按集号去重得 1..12，修复前则多出 30/36/42/47 共 16 条
 - 未验证：真实页面验证用 Python 复刻了 Kotlin 规则，不是 App 内实测；用户装新版后在 booksru 该详情页打开「选集下载」是否显示 12 集由用户自测
 - 状态更新：2026-11-10 done
+
+### T-0012 · booksru 播放页 m3u8 是 JS 转义写法，解析出的地址错误导致全部下载失败
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：in-progress
+- 范围：WebLinkResolver.kt（WebLinkParser.resolveUrl 做 JS 反斜杠反转义、extractStreamCandidates 反转义后再去重）；测试 WebLinkResolverTest.kt
+- 依据：用户原话「都下载失败」「booksru 下都发生下载失败」。2026-11-10 从设备取 `shared_prefs/offline_downloads.xml`，12 条记录 URL 全部为 `https://www.booksru.net\/\/vip.dytt-tvs.com\/20261015\/41334_b9a460fc\/index.m3u8`（站点域名与 CDN 域名错误拼接、`\/` 未还原）。抓播放页 `https://www.booksru.net/play/810179235/6/1.html` 实测，页面里 m3u8 以 JS 转义形式出现：`"url":"https:\/\/vip.dytt-tvs.com\/20261015\/41334_b9a460fc\/index.m3u8"`，同页 `<video src>` 里另有一份未转义写法。`URL(URL(base), candidate)` 把以 `https:\/\/` 开头的串当成同 scheme 的路径，保留了 booksru 的 host。真实地址 `https://vip.dytt-tvs.com/20261015/41334_b9a460fc/index.m3u8` 直接 curl 返回 200（不带 Referer 也可），失败点只在地址拼接
+- 方案要点：`resolveUrl` 解析前把连续的 `\` + `/` 还原成 `/`（覆盖 `\/` 和多层转义，顺带还原 HTML 实体 `&#47;`）；`extractStreamCandidates` 在去重前反转义，转义版与未转义版合并成一条
+- 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 654 用例 0 失败、2 跳过；WebLinkResolverTest 新增 2 例：JS 转义绝对地址解析、转义版与未转义版去重）。另把真实播放页 `play1.html` 交给 `WebLinkParser.extractStreamCandidates` 实测（临时 JUnit 用例，跑完已删除），第一条候选为 `https://vip.dytt-tvs.com/20261015/41334_b9a460fc/index.m3u8`，第二条是页面里的 `url_next`（下一集），`firstOrNull` 取到正确地址
+- 未验证：真机下载未跑；用户装新版后 booksru 各集能否下载完成由用户自测（旧版留下的 12 条错误地址记录需重新下载覆盖）
+- 状态更新：2026-11-10 done

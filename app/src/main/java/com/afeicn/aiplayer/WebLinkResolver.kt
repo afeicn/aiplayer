@@ -204,9 +204,19 @@ object WebLinkParser {
         contentType.contains("text/html", ignoreCase = true) ||
             body.removePrefix("\uFEFF").trimStart().startsWith("<")
 
-    /** 把一个候选（绝对 / 协议相对 / 根相对 / 相对路径）按页面 URL 补全成绝对地址。 */
+    /**
+     * 把一个候选（绝对 / 协议相对 / 根相对 / 相对路径）按页面 URL 补全成绝对地址。
+     * 网页里的流地址常写成 JS 转义形态（`https:\/\/host\/path`）或者 HTML 实体转义，
+     * 先还原再解析；否则 `URL` 会把 `\/\/host` 当成路径，拼回页面站点自己的域名。
+     */
     fun resolveUrl(baseUrl: String, candidate: String): String =
-        URL(URL(baseUrl), candidate.trim()).toString()
+        URL(URL(baseUrl), unescapeUrlLiteral(candidate.trim())).toString()
+
+    /** JS 字符串里的 `\/` 等价于 `/`；多层转义（`\\\/`）一并还原，HTML 实体的 `/` 也还原。 */
+    fun unescapeUrlLiteral(value: String): String =
+        value.replace(JS_ESCAPED_SLASH, "/").replace("&#47;", "/", ignoreCase = true)
+
+    private val JS_ESCAPED_SLASH = Regex("""\\+/""")
 
     /** 取页面「来源域」：scheme://host[:port]/，用作拉流 Referer。 */
     fun refererOrigin(pageUrl: String): String {
@@ -275,7 +285,8 @@ object WebLinkParser {
         raw += extractDirectM3u8(html)
         raw += extractJsM3u8(html)
         // 滤掉“裸扩展名”假候选（如 `var ext = ".m3u8"` 会抽出 ".m3u8"，补全成 / .m3u8 这种不可播地址）。
-        return raw.map { it.trim() }
+        // 转义版（`https:\/\/…`）与同页未转义版是同一个地址，反转义后再去重。
+        return raw.map { unescapeUrlLiteral(it.trim()) }
             .filter { it.isNotEmpty() && !BARE_EXTENSION.matches(it) }
             .distinct()
             .map { StreamCandidate(resolveUrl(pageUrl, it), origin) }

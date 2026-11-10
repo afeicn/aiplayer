@@ -138,6 +138,32 @@ class WebLinkResolverTest {
     }
 
     @Test
+    fun jsEscapedAbsoluteM3u8IsUnescapedBeforeResolving() {
+        // booksru 播放页的真实写法：JSON 里的 url 是 JS 转义形态。
+        val escaped = """https:\/\/vip.dytt-tvs.com\/20261015\/41334_b9a460fc\/index.m3u8"""
+        assertEquals(
+            "https://vip.dytt-tvs.com/20261015/41334_b9a460fc/index.m3u8",
+            WebLinkParser.resolveUrl("https://www.booksru.net/play/810179235/6/1.html", escaped)
+        )
+        // 多层转义也要还原。
+        assertEquals(
+            "https://cdn.example.com/v.m3u8",
+            WebLinkParser.resolveUrl("https://example.com/watch.html", """https:\\/\\/cdn.example.com\/v.m3u8""")
+        )
+    }
+
+    @Test
+    fun jsEscapedCandidateAndPlainDuplicateCollapseIntoOne() {
+        val html = """<script>var player={"url":"https:\/\/cdn.example.com\/20261015\/41334_b9a460fc\/index.m3u8"};</script>
+            <video src="https://cdn.example.com/20261015/41334_b9a460fc/index.m3u8"></video>"""
+        val candidates = WebLinkParser.extractStreamCandidates(html, "https://www.booksru.net/play/1/6/1.html")
+        assertEquals(
+            listOf("https://cdn.example.com/20261015/41334_b9a460fc/index.m3u8"),
+            candidates.map { it.url }
+        )
+    }
+
+    @Test
     fun bareExtensionFromJsVariableIsDroppedFromCandidates() {
         // `var ext = ".m3u8"` 这类字面量不能被当成可播地址（会补全成 / .m3u8）。
         val html = """<script>var ext = ".m3u8"; var base = "/index";</script>"""
