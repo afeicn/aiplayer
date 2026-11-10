@@ -191,4 +191,7 @@
 - 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 657 用例 0 失败、2 跳过；OfflineDownloadRulesTest 新增 3 例：真实坏记录与路径内嵌第二个 scheme、含空格、相对路径、空串均判不可用；正常 http/https、带 query、带端口、IP 地址均判可用；集号从字段 `episodeNumber` → 集名 → 标题三级回退）
 - 未验证：真机自愈未跑；升级后打开 App 是否把现有 12 条坏记录自动重新解析并重新下载，由用户装新版后观察。巡检依赖 detailUrl 与集号同时存在，历史上缺 detailUrl 的记录不会被自愈（新写入的记录都带）
 - 备注：T-0012 条目「未验证」里写的「旧版留下的 12 条错误地址记录需重新下载覆盖」由本条取代——不需要用户手动删，App 启动后自己处理
+- 真机验证（补 2026-11-10 19:22 之后）：用户原话「那你先装上」后 `adb install -r --user 0` 装 5eb573a 构建。启动 App 后 12 条坏记录全部转成「获取地址中」占位（带 resolveDetailUrl + resolveIndex），无需任何手动操作即自行重新解析；下载库出现 12 条真实地址 `https://vip.dytt-tvs.com/...` 并开始下载。19:36 查 `exoplayer_internal.db`：12 条全部 state=3（COMPLETED），合计 6566 MB。下载页一度显示「下载中 (12)」「已完成 (0)」，随后全部完成
+- 说明：用户此前报「还是失败」时，设备装的是 18:32 的 fe20b35 构建——既不含 ee8c4a6 的地址修复，也不含 5eb573a 的自愈。新代码在 19:10 与 19:17 才提交，19:22 才首次上机
+- 观察：Mac 上直连 booksru.net 的详情页/播放页已返回 Cloudflare 403「Just a moment」（19:24 实测），但 App 侧带 `cf_clearance` 预热与设备代理，解析正常通过。若哪天预热失效，自愈会停在「获取地址失败」占位，用户可点重试
 - 状态更新：2026-11-10 done
