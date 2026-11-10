@@ -166,3 +166,15 @@
 - 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 654 用例 0 失败、2 跳过；WebLinkResolverTest 新增 2 例：JS 转义绝对地址解析、转义版与未转义版去重）。另把真实播放页 `play1.html` 交给 `WebLinkParser.extractStreamCandidates` 实测（临时 JUnit 用例，跑完已删除），第一条候选为 `https://vip.dytt-tvs.com/20261015/41334_b9a460fc/index.m3u8`，第二条是页面里的 `url_next`（下一集），`firstOrNull` 取到正确地址
 - 未验证：真机下载未跑；用户装新版后 booksru 各集能否下载完成由用户自测（旧版留下的 12 条错误地址记录需重新下载覆盖）
 - 状态更新：2026-11-10 done
+
+### T-0013 · 搜索页标题带着评分和完结状态进了下载记录，已下载状态对不上选集
+
+- 提出：2026-11-10
+- 环节：规格
+- 负责：用户决策
+- 状态：pending
+- 范围：待定位（候选 SearchResultsParser.kt 的标题抽取、或 MediaTitle.kt 的比对归一化）
+- 依据：2026-11-10 设备 `shared_prefs/offline_downloads.xml` 里 12 条记录 title 全是 `9.0 第12集已完结 把黑夜点燃 悬疑剧`；而该剧详情页 `<h1>` 是干净的 `把黑夜点燃`（T-0012 排查时同批抓的 fc.html 实测）。`OfflineLibrary.sameTitle` 用 `MediaTitle.core` + `normalize` 比对，混合串与剧名主干不相等，详情页选集上的「已下载」标记可能整片掉
+- 验证：（未跑）
+- 未验证：（未列）
+- 备注：先不动，等用户确认要不要修、以及清洗放在抽取端还是比对端
