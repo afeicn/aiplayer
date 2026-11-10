@@ -763,12 +763,7 @@ fun VideoPlayerScreen(
     if (isFullscreen) {
         PlayerStage(Modifier.fillMaxSize(), compact = false)
     } else {
-        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            // 简介先让出「播放框最矮 4:3」与两处操作行的高度，剩余空间内部滚动，
-            // 保证播放区无论简介长短都不会被压扁，页面底部也不再留大片空白。
-            val stageMinHeight = (maxWidth - 40.dp) * 3f / 4f
-            val blurbMaxHeight = (maxHeight - stageMinHeight - 290.dp)
-                .coerceAtLeast(56.dp).coerceAtMost(200.dp)
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                     .padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 10.dp),
@@ -793,10 +788,10 @@ fun VideoPlayerScreen(
                     }
                 }
 
-                // 播放区吃满标题与详情之间的全部空间：视频画幅比播放框宽（16:9、超宽）时
-                // PlayerView 的 FIT 在框内上下留黑边，画幅更窄时左右留——不裁切、不拉伸。
+                // 播放框横向 4:3：宽就是页面内容宽，高 = 宽 × 0.75，不再吃满标题到简介的全部高度。
+                // 画幅比 4:3 宽（16:9、超宽）时 PlayerView 的 FIT 在框内上下留黑边，更窄时左右留——不裁不拉。
                 PlayerStage(
-                    Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)),
+                    Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(RoundedCornerShape(12.dp)),
                     compact = true
                 )
 
@@ -839,14 +834,15 @@ fun VideoPlayerScreen(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // 简介吃掉播放框定高后剩下的全部高度：多显示几行，页底不再出现死白，也不反过来拉伸播放框。
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("简介", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
                         // 旧版本落库的简介没做过连排去重，显示前再清一遍，别逼用户删记录重下。
                         VodBlurbParser.dedupeRepeatedPhrases(blurb).ifBlank { "暂无简介" },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = blurbMaxHeight)
+                        modifier = Modifier.fillMaxWidth().weight(1f)
                             .verticalScroll(rememberScrollState())
                     )
                 }

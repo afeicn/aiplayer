@@ -192,7 +192,7 @@ private fun GalleryScreen(
 
         "player" -> PlayerGalleryScreen(media, fullscreen = true)
 
-        // 竖屏播放页排布核对：标题在顶、播放区吃满中部、底部简介不再留大片空白。
+        // 竖屏播放页排布核对：标题在顶、播放框横向 4:3、简介吃满剩余高度。
         "player-portrait" -> PlayerGalleryScreen(media, fullscreen = false)
 
         // 回归用：验证切集后标题与「上一集/下一集」是否随真实游标刷新。
@@ -272,11 +272,19 @@ private fun PlayerGalleryScreen(media: String?, fullscreen: Boolean) {
         isFullscreen = fullscreen,
         isInPip = false,
         workTitle = entry.name,
-        // 故意带上连排的「电视剧」，核对简介去重是否生效。
+        // 故意带上连排的「电视剧」，核对简介去重是否生效；长度按真实剧集简介给，
+        // 用来核对竖屏播放框定高后简介区能否自然吃满页底。
         blurb = if (fullscreen) "" else
             "某年某月，少年范闲身怀现代记忆卷入京都权谋。" +
                 "这部剧是古装剧电视剧电视剧电视剧，悬疑与权谋并进，" +
-                "庙堂与江湖的拉扯从第一季延续到第二季。",
+                "庙堂与江湖的拉扯从第一季延续到第二季。" +
+                "范闲入京后先接手内库，与太子在朝堂上反复试探，" +
+                "又在鉴查院的旧档里翻出自己身世的线索。" +
+                "第二季里，悬空庙一刺揭开庆帝布局的一角，" +
+                "范闲与林婉儿的婚事同时被推到台前，" +
+                "北齐的沈重、江南的明家各自把算盘打到他头上。" +
+                "他一手握着黑骑，一手攥着内库银钱，" +
+                "却发现真正要面对的对手在宫城之内。",
         hasEpisodePicker = false,
         hasPrev = true, hasNext = true,
         onBack = {}, onPrev = {}, onNext = {}, onEpisodes = {},
