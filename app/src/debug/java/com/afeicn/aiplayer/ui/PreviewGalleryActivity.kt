@@ -179,6 +179,7 @@ private fun GalleryScreen(
             onRetry = {}, onDelete = {}, onOpen = {})
 
         "sources" -> SourcesScreen(previewSourcesState, allowMobileData = false, onSetAllowMobileData = {},
+            tidyNaming = true, onSetTidyNaming = {},
             onBack = {}, onAdd = {}, onToggle = { _, _ -> },
             onLongPressRow = {}, onToggleSelect = {}, onToggleSelectAll = {},
             onExitManage = {}, onRequestDeleteSelected = {},

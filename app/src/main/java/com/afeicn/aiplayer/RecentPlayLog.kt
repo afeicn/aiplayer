@@ -59,6 +59,34 @@ object RecentPlayLog {
         }
     }
 
+    /**
+     * 改名：下载记录整理过名字后，最近浏览不能再挂着源上那串垃圾标题，
+     * 否则同一个界面会同时出现「1.0 全81集 庆余年…」和「庆余年」两张卡。
+     * 换名后可能与列表里另一条撞名（同一部剧原本就有两种写法），留时间最新的一条，其余顺序不动。
+     */
+    fun rename(existing: List<RecentPlay>, from: String, to: String): List<RecentPlay> {
+        if (from.isBlank() || to.isBlank()) return existing
+        val renamed = existing.map {
+            if (OfflineLibrary.sameTitle(it.title, from)) it.copy(title = to) else it
+        }
+        val keep = HashMap<String, Int>()
+        val dropped = mutableSetOf<Int>()
+        renamed.forEachIndexed { index, entry ->
+            val key = MediaTitle.normalize(entry.title)
+            if (key.isEmpty()) return@forEachIndexed
+            val held = keep[key]
+            when {
+                held == null -> keep[key] = index
+                renamed[held].timeMillis >= entry.timeMillis -> dropped += index
+                else -> {
+                    dropped += held
+                    keep[key] = index
+                }
+            }
+        }
+        return renamed.filterIndexed { index, _ -> index !in dropped }
+    }
+
     /** 第 5 段 detailUrl 是后加的：老记录只有 4 段，解码时留空即可（向后兼容）。 */
     fun encode(entries: List<RecentPlay>): String =
         entries.joinToString("\n") {

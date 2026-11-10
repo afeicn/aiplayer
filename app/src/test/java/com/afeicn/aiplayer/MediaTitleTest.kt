@@ -140,9 +140,9 @@ class MediaTitleTest {
     fun 历史脏标题展示时已清洗() {
         val episode = OfflineLibrary.toEpisode(download(realDirty, "第01集"))
         assertEquals(expected, episode.title)
-        assertEquals("我不是大师-1", OfflineLibrary.displayTitle(episode))
+        assertEquals("我不是大师 第1集", OfflineLibrary.displayTitle(episode))
         // 直接调 displayTitle（其它入口）也要清洗
-        assertEquals("我不是大师-2", OfflineLibrary.displayTitle(realDirty, "第02集", 2, MediaKind.VIDEO))
+        assertEquals("我不是大师 第2集", OfflineLibrary.displayTitle(realDirty, "第02集", 2, MediaKind.VIDEO))
     }
 
     @Test

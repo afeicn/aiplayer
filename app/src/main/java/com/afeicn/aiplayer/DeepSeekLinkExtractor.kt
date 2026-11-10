@@ -86,9 +86,37 @@ object DeepSeekPrompt {
 
     fun siteNameUser(pageUrl: String, html: String): String =
         "页面地址：$pageUrl\n\n页面 HTML（截取）：\n${preprocessHtml(html).take(4000)}"
+
+    /**
+     * 一批原始标题 → 片名/季/集。整批一次送模型（省 token，也防同一批反复问）。
+     *
+     * 只要片名，不要它「认剧」：明确禁止用模型自己的知识补全，避免把
+     * 「庆余年全世界都以为我是废物太子」这种站名拼贴改写成它记得的剧名。
+     */
+    fun tidySystem(): String =
+        "你是影视标题清洗助手。用户给出一批视频站点的原始标题，每行一条。\n" +
+            "从每条标题里剥出真正的片名，去掉这些噪声：站点名与水印、广告词、" +
+            "画质与版本标记（HD、BD、1080P、蓝光、高清、完整版）、集数进度（更新至24集、全81集、完结）、" +
+            "类型词（年代穿越、现代都市、短剧、电视剧、动漫、综艺）以及标题里重复出现的别名。\n" +
+            "季与集只在标题里写明时才取：写「第二季」给 season=2，写「第8集」给 episode=8；" +
+            "认不出填 0，不要猜，也不要把总集数当集号。\n" +
+            "片名必须来自标题本身，不许用你自己的知识补全、翻译或改写；认不出就 series 填空串。\n" +
+            "只输出 JSON 对象，形如 {\"items\":[{\"raw\":\"原样回填的标题\",\"series\":\"片名\",\"season\":0,\"episode\":0}]}，" +
+            "条目数与输入完全一致，raw 必须照抄输入原文，不要解释、不要多余文本。"
+
+    /** [titles] 逐行编号送出；条数与顺序就是要求模型回填的条数与顺序。 */
+    fun tidyUser(titles: List<String>): String {
+        val lines = titles.mapIndexed { index, title -> "${index + 1}. $title" }.joinToString("\n")
+        return "请逐条清洗下面的标题，raw 照抄每行序号后面的原文：\n$lines"
+    }
 }
 
 object DeepSeekResponseParser {
+
+    /** 片名长度上限：超过这个长度基本是模型在抄整段标题或写作文，不是片名。 */
+    private const val MAX_SERIES_CHARS = 60
+
+    private val INNER_WS = Regex("""\s+""")
 
     /** 解析搜索结果：返回校验通过的 [ExtractedResult]，按 url 去重。 */
     fun parseResults(raw: String, base: String): List<ExtractedResult> =
@@ -124,6 +152,33 @@ object DeepSeekResponseParser {
                     urlTemplate = abs,
                     keywordParam = keywordParam,
                     resultParser = "auto"
+                )
+            )
+        }
+        return out.values.toList()
+    }
+
+    /**
+     * 解析标题清洗结果：片名空、超长（模型开始写作文）都丢弃；季、集缺失或为负一律当 0，
+     * 由调用方退回规则解析。按 raw 去重（保留第一条）。
+     *
+     * `raw` 只 trim 不改内容（调用方要用它对回具体标题，所以要跟着一起 trim 再查）。
+     */
+    fun parseTidyHints(raw: String): List<TidyHint> {
+        val array = locateArray(raw) ?: return emptyList()
+        val out = LinkedHashMap<String, TidyHint>()
+        for (index in 0 until array.length()) {
+            val obj = array.optJSONObject(index) ?: continue
+            val original = obj.optString("raw").trim()
+            val series = INNER_WS.replace(obj.optString("series").trim(), " ")
+            if (original.isBlank() || series.isBlank() || series.length > MAX_SERIES_CHARS) continue
+            out.putIfAbsent(
+                original,
+                TidyHint(
+                    raw = original,
+                    series = series,
+                    season = positiveOrZero(obj.optInt("season", 0)),
+                    episode = positiveOrZero(obj.optInt("episode", 0))
                 )
             )
         }
@@ -206,4 +261,7 @@ object DeepSeekResponseParser {
     private fun sameHost(base: String, url: String): Boolean = runCatching {
         URL(base).host.equals(URL(url).host, ignoreCase = true)
     }.getOrDefault(false)
+
+    /** 模型可能返回 -1、null（JSON null → optInt 给默认值）：负数与 0 同样当「认不出」。 */
+    private fun positiveOrZero(value: Int): Int = if (value > 0) value else 0
 }

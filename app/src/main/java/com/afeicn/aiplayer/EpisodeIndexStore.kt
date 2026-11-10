@@ -107,6 +107,35 @@ internal class EpisodeIndexStore(private val prefs: IntPreferences) {
         }
     }
 
+    /**
+     * 下载标题整理后，把这部剧的进度键换到新剧名上（老键连带它的分裂键一并清掉）。
+     *
+     * 不搬就成了「这部剧没播过」：老键是源上那串垃圾标题，整理后按干净剧名读进度，
+     * 看到第 12 集会退回第 1 集。搬的是盘上原值而不是掩蔽后的 0，越界值照旧只掩不改。
+     * 新键已经有进度时取较大者——改名前后可能各记过一把，进度回退比多记一次糟。
+     */
+    fun moveTitle(from: String, to: String) {
+        val source = MediaTitle.clean(from)
+        val target = MediaTitle.clean(to)
+        if (source.isEmpty() || target.isEmpty()) return
+        // 只差「[全集]」这类标记时本来就是同一把键，没什么可搬，硬搬反而会把键删掉。
+        if (MediaTitle.sameProgressSeries(source, target)) return
+        val dest = canonicalTitle(target)
+        val outdated = (listOf(source) + variantTitles(source)).distinct()
+        val movedEpisode = outdated.maxOf { prefs.getInt(EpisodeProgressKeys.episode(it), 0) }
+        val movedTotal = outdated.maxOf { prefs.getInt(EpisodeProgressKeys.total(it), 0) }
+        if (movedEpisode > prefs.getInt(EpisodeProgressKeys.episode(dest), 0)) {
+            prefs.putInt(EpisodeProgressKeys.episode(dest), movedEpisode)
+        }
+        if (movedTotal > prefs.getInt(EpisodeProgressKeys.total(dest), 0)) {
+            prefs.putInt(EpisodeProgressKeys.total(dest), movedTotal)
+        }
+        outdated.forEach {
+            prefs.remove(EpisodeProgressKeys.episode(it))
+            prefs.remove(EpisodeProgressKeys.total(it))
+        }
+    }
+
     /** 写入前定位：已有同剧键时写进「进度最大」的那把，避免同一部剧攒出多把键；没有就用清洗后的标题。 */
     private fun canonicalTitle(clean: String): String {
         val variants = existingEpisodeTitles().filter { it == clean || MediaTitle.sameProgressSeries(it, clean) }

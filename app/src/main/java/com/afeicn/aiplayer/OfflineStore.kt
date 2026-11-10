@@ -52,7 +52,25 @@ data class OfflineItem(
      *
      * 老数据没有这个字段，读出来是空串；离线详情页将来靠它离线展示简介。
      */
-    val blurb: String = ""
+    val blurb: String = "",
+    /**
+     * 上映年份（电影命名 `片名 (年份)` 要用；老数据读出来是空串，此时文件名不带年份）。
+     */
+    val year: String = "",
+    /**
+     * 这部剧用过的其它名字：整理前的原始标题、源站用 `$` 拼的别名段都在里面。
+     *
+     * 改名后记录里只剩干净剧名，而选集面板的「已下载」角标拿的是**源站那串脏标题**去比对，
+     * 只靠新名会对不上（见 [OfflineLibrary.sameTitle] 的别名分支），所以别名必须落库。
+     */
+    val aliases: List<String> = emptyList(),
+    /**
+     * 名字整理时间（0 = 没整理过，才允许被自动整理）。
+     *
+     * 撤销改名时把名字还原但**保留**这个时间戳：用户撤销就是明确表示不要用自动名字，
+     * 之后的巡检不能再把它改回去。
+     */
+    val tidiedAt: Long = 0L
 ) {
     val isHls: Boolean get() =
         extension == "m3u8" || extension == "m3u" || url.substringBefore('?').endsWith(".m3u8")
@@ -117,6 +135,22 @@ class OfflineStore(context: Context) {
         val before = items()
         val after = before.map { OfflineItemMigrator.migrate(transform(it)) }
         if (after != before) persist(after)
+    }
+
+    /**
+     * 按 id 批量替换整条元数据（改名用）。一次读、一次写，不会出现「一半改了一半没改」。
+     *
+     * 计划里的 id 在两次读之间被删掉的话就跳过它，返回真正落盘的 id 集合 —— 调用方只给这些条目写台账，
+     * 免得台账里出现库中不存在的记录。除这些 id 之外的条目原样写回，不扫全库。
+     */
+    @Synchronized
+    fun renameItems(updates: Map<String, OfflineItem>): Set<String> {
+        if (updates.isEmpty()) return emptySet()
+        val before = items()
+        val alive = before.mapNotNull { item -> updates[item.id]?.let { item.id to it } }.toMap()
+        if (alive.isEmpty()) return emptySet()
+        persist(before.map { item -> alive[item.id] ?: item })
+        return alive.keys
     }
 
     @Synchronized
@@ -199,6 +233,10 @@ object OfflineItemCodec {
         put("episodeNumber", item.episodeNumber)
         // 简介：老版本读到未知字段会忽略；老数据缺这个字段时读出来是空串。
         put("blurb", item.blurb)
+        // 改名相关：别名要落库（改名后仍能与源站脏标题对上）、整理时间戳用来避免二次覆盖。
+        put("year", item.year)
+        put("aliases", JSONArray().apply { item.aliases.forEach { put(it) } })
+        put("tidiedAt", item.tidiedAt)
         put("headers", JSONObject().apply { item.headers.forEach { (key, value) -> put(key, value) } })
     }
 
@@ -219,6 +257,13 @@ object OfflineItemCodec {
         val headers = if (headersObj == null) emptyMap() else buildMap {
             headersObj.keys().forEach { key -> put(key, headersObj.optString(key)) }
         }
+        val aliasArray = obj.optJSONArray("aliases")
+        val aliases = if (aliasArray == null) emptyList() else buildList {
+            for (index in 0 until aliasArray.length()) {
+                val alias = aliasArray.optString(index).trim()
+                if (alias.isNotEmpty()) add(alias)
+            }
+        }
         return OfflineItem(
             id = obj.optString("id"),
             title = obj.optString("title"),
@@ -236,7 +281,10 @@ object OfflineItemCodec {
             detailUrl = obj.optString("detailUrl"),
             season = obj.optInt("season"),
             episodeNumber = obj.optInt("episodeNumber"),
-            blurb = obj.optString("blurb")
+            blurb = obj.optString("blurb"),
+            year = obj.optString("year").trim(),
+            aliases = aliases,
+            tidiedAt = obj.optLong("tidiedAt")
         )
     }
 }

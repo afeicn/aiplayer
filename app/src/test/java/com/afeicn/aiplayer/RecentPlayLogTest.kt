@@ -169,4 +169,39 @@ class RecentPlayLogTest {
         assertEquals("http://c/old.jpg", RecentPlayLog.patchCover(list, "庆余年", "http://c/new.jpg")[1].cover)
         assertEquals(list, RecentPlayLog.patchCover(list, "狂飙", ""))
     }
+
+    @Test
+    fun rename_只换标题其余字段与顺序不动() {
+        val junk = "1.0 全81集 庆余年全世界都以为我是废物太子"
+        val list = listOf(play("三体", 100, "http://p/1"), play(junk, 200, "http://p/2"), play("狂飙", 300))
+        val renamed = RecentPlayLog.rename(list, junk, "庆余年")
+        assertEquals(listOf("三体", "庆余年", "狂飙"), renamed.map { it.title })
+        assertEquals(200L, renamed[1].timeMillis)
+        assertEquals("http://p/2", renamed[1].playUrl)
+        assertEquals("http://c/$junk", renamed[1].cover)
+    }
+
+    @Test
+    fun rename_标记写法不同也算同一部() {
+        val renamed = RecentPlayLog.rename(listOf(play("我不是大师[全集]", 100)), "我不是大师", "我不是大师")
+        assertEquals(listOf("我不是大师"), renamed.map { it.title })
+    }
+
+    @Test
+    fun rename_撞名留时间新的那条() {
+        val older = listOf(play("庆余年 第二季", 500, "http://p/old"), play("老名字", 200, "http://p/new"))
+        val first = RecentPlayLog.rename(older, "老名字", "庆余年 第二季")
+        assertEquals(listOf("庆余年 第二季"), first.map { it.title })
+        assertEquals(500L, first.single().timeMillis)
+        // 被改名的那条更新时留它：续播地址跟着最新那条走
+        val newer = listOf(play("庆余年 第二季", 100, "http://p/old"), play("老名字", 900, "http://p/new"))
+        assertEquals("http://p/new", RecentPlayLog.rename(newer, "老名字", "庆余年 第二季").single().playUrl)
+    }
+
+    @Test
+    fun rename_不命中或新名为空时原样返回() {
+        val list = listOf(play("三体", 100), play("狂飙", 200))
+        assertEquals(list, RecentPlayLog.rename(list, "没播过的剧", "三体"))
+        assertEquals(list, RecentPlayLog.rename(list, "三体", ""))
+    }
 }

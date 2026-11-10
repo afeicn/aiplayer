@@ -232,6 +232,7 @@ private fun PlayerApp(activity: MainActivity) {
     val pendingRemoval by downloadsVm.pendingRemoval.collectAsStateWithLifecycle()
     val downloadsCacheSizeText by downloadsVm.cacheSizeText.collectAsStateWithLifecycle()
     val allowMobileData by downloadsVm.allowMobileData.collectAsStateWithLifecycle()
+    val tidyNaming by downloadsVm.tidyNaming.collectAsStateWithLifecycle()
     val sourcesState by sourcesVm.state.collectAsStateWithLifecycle()
     val sheetState by sheetVm.state.collectAsStateWithLifecycle()
     val playerCursor by playerVm.cursor.collectAsStateWithLifecycle()
@@ -273,6 +274,15 @@ private fun PlayerApp(activity: MainActivity) {
         sourcesState.notice?.let {
             snackbar.showSnackbar(it)
             sourcesVm.consumeNotice()
+        }
+    }
+    // 下载完成后自动整理名字：给一条能撤销的 Snackbar。撤销按批整批还原，台账同时摘掉。
+    LaunchedEffect(Unit) {
+        downloadsVm.namingTidy.collect { tidy ->
+            if (tidy.renamed == 0) return@collect
+            val sample = tidy.sample.substringBeforeLast('.')
+            val result = snackbar.showSnackbar("已把 ${tidy.renamed} 条下载名整理成「$sample」", "撤销")
+            if (result == SnackbarResult.ActionPerformed) downloadsVm.undoNamingTidy(tidy.batchId)
         }
     }
     // 删除任务进入 5 秒撤销窗口时给一条可撤销的 Snackbar。
@@ -698,6 +708,8 @@ private fun PlayerApp(activity: MainActivity) {
                 state = sourcesState,
                 allowMobileData = allowMobileData,
                 onSetAllowMobileData = { downloadsVm.setAllowMobileData(it) },
+                tidyNaming = tidyNaming,
+                onSetTidyNaming = { downloadsVm.setTidyNaming(it) },
                 onBack = ::goBack,
                 onAdd = { showAddSource = true },
                 onToggle = { id, enabled -> sourcesVm.setEnabled(id, enabled) },

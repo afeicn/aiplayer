@@ -78,7 +78,7 @@ class OfflineItemMigratorTest {
         val episodes = OfflineLibrary.episodes(downloads)
 
         assertEquals(
-            listOf("我不是大师-1", "我不是大师-2", "我不是大师-3", "我不是大师-4", "我不是大师-5"),
+            listOf("我不是大师 第1集", "我不是大师 第2集", "我不是大师 第3集", "我不是大师 第4集", "我不是大师 第5集"),
             episodes.map { OfflineLibrary.displayTitle(it) }
         )
         assertEquals(listOf(1, 2, 3, 4, 5), episodes.map { it.episodeNumber })
@@ -99,7 +99,7 @@ class OfflineItemMigratorTest {
         }
         val episodes = OfflineLibrary.episodes(downloads)
         assertEquals(listOf(1, 2, 10), episodes.map { it.episodeNumber })
-        assertEquals(listOf("狂飙-1", "狂飙-2", "狂飙-10"), episodes.map { OfflineLibrary.displayTitle(it) })
+        assertEquals(listOf("狂飙 第1集", "狂飙 第2集", "狂飙 第10集"), episodes.map { OfflineLibrary.displayTitle(it) })
     }
 
     // ---------- 幂等 ----------
@@ -155,7 +155,7 @@ class OfflineItemMigratorTest {
         )
         assertEquals("我不是大师", migrated.title)
         assertEquals(1, migrated.episodeNumber)
-        assertEquals("我不是大师-1", OfflineLibrary.displayTitle(OfflineLibrary.toEpisode(download(migrated))))
+        assertEquals("我不是大师 第1集", OfflineLibrary.displayTitle(OfflineLibrary.toEpisode(download(migrated))))
     }
 
     @Test
@@ -180,7 +180,7 @@ class OfflineItemMigratorTest {
 
         val episode = OfflineLibrary.toEpisode(download(migrated))
         assertEquals(2, episode.season)
-        assertEquals("我不是大师S2-3", OfflineLibrary.displayTitle(episode))
+        assertEquals("我不是大师 S2 第3集", OfflineLibrary.displayTitle(episode))
         assertEquals("S2-3", OfflineLibrary.fileName(episode))
     }
 
@@ -192,7 +192,7 @@ class OfflineItemMigratorTest {
         assertEquals("我不是大师", migrated.title)
         assertEquals(1, migrated.season)
         assertEquals(1, migrated.episodeNumber)
-        assertEquals("我不是大师S1-1", OfflineLibrary.displayTitle(OfflineLibrary.toEpisode(download(migrated))))
+        assertEquals("我不是大师 S1 第1集", OfflineLibrary.displayTitle(OfflineLibrary.toEpisode(download(migrated))))
     }
 
     @Test
@@ -239,7 +239,7 @@ class OfflineItemMigratorTest {
         assertEquals("睡前故事", migrated.title)
         assertEquals(4, migrated.episodeNumber)
         assertEquals("第4集", migrated.episodeName)
-        assertEquals("睡前故事-4", OfflineLibrary.displayTitle(OfflineLibrary.toEpisode(download(migrated))))
+        assertEquals("睡前故事 第4集", OfflineLibrary.displayTitle(OfflineLibrary.toEpisode(download(migrated))))
     }
 
     // ---------- 版本闸门 ----------

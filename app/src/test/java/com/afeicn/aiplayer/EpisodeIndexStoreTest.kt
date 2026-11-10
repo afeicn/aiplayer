@@ -156,4 +156,74 @@ class EpisodeIndexStoreTest {
         assertFalse(prefs.values.containsKey("ep:我不是大师[全集]"))
         assertFalse(prefs.values.containsKey("eptotal:我不是大师[全集]"))
     }
+
+    @Test
+    fun 改名后进度键搬成新标题旧键查不到() {
+        val prefs = FakeIntPreferences()
+        val store = EpisodeIndexStore(prefs)
+        // 真机上的下载标题：前面一串评分与集数标记，续播键当初就是照它落的。
+        val junk = "1.0 全81集 庆余年全世界都以为我是废物太子"
+        store.save(junk, 12, 81)
+        store.moveTitle(junk, "庆余年")
+        assertEquals(12, store.lastOf("庆余年"))
+        assertEquals(81, prefs.getInt("eptotal:庆余年", 0))
+        assertEquals(0, store.lastOf(junk))
+        assertTrue(prefs.values.keys.none { it.contains("废物太子") })
+    }
+
+    @Test
+    fun 改名连带清掉老标题的分裂键() {
+        val prefs = FakeIntPreferences()
+        prefs.putInt("ep:老名字", 4)
+        prefs.putInt("ep:老名字[全集]", 9)
+        val store = EpisodeIndexStore(prefs)
+        store.moveTitle("老名字", "新名字")
+        assertEquals(9, store.lastOf("新名字"))
+        assertTrue(prefs.values.keys.none { it.contains("老名字") })
+    }
+
+    @Test
+    fun 改名时新标题进度更大就不回退() {
+        val prefs = FakeIntPreferences()
+        prefs.putInt("ep:老名字", 5)
+        prefs.putInt("eptotal:老名字", 30)
+        prefs.putInt("ep:新名字", 9)
+        EpisodeIndexStore(prefs).moveTitle("老名字", "新名字")
+        assertEquals(9, prefs.getInt("ep:新名字", -1))
+        // 总集数只增不减：老键上的 30 补进没有总集数的新键
+        assertEquals(30, prefs.getInt("eptotal:新名字", 0))
+        assertFalse(prefs.values.containsKey("ep:老名字"))
+    }
+
+    @Test
+    fun 改名搬的是盘上原值不掩成零() {
+        val prefs = FakeIntPreferences()
+        prefs.putInt("ep:老名字", 99)
+        prefs.putInt("eptotal:老名字", 15)
+        val store = EpisodeIndexStore(prefs)
+        store.moveTitle("老名字", "新名字")
+        // 越界值照旧只在读取时掩蔽：按 15 集读不到，99 本身还在，更大的总集数能把它判回有效
+        assertEquals(0, store.sanitized("新名字", 15))
+        assertEquals(99, prefs.getInt("ep:新名字", -1))
+        assertEquals(0, store.lastOf("新名字"))
+        assertEquals(99, store.sanitized("新名字", 100))
+    }
+
+    @Test
+    fun 只差标记的两种写法不搬也不删() {
+        val prefs = FakeIntPreferences()
+        val store = EpisodeIndexStore(prefs)
+        store.save("我不是大师", 11)
+        store.moveTitle("我不是大师[全集]", "我不是大师")
+        store.moveTitle("庆余年 第二季", "  <font>庆余年</font>  第二季  ")
+        assertEquals(11, store.lastOf("我不是大师"))
+        assertEquals(listOf("ep:我不是大师"), prefs.values.keys.filter { it.startsWith("ep:") })
+    }
+
+    @Test
+    fun 没有老键时改名不造键() {
+        val prefs = FakeIntPreferences()
+        EpisodeIndexStore(prefs).moveTitle("没存过的剧", "新名字")
+        assertTrue(prefs.values.isEmpty())
+    }
 }

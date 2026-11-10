@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * 每次回到前台还会补一次重读，兜住厂家省电策略下可能漏发的回调。
  */
 
-/** 「允许移动数据下载」偏好（默认关闭）。 */
+/** 下载相关偏好：移动数据开关默认关闭，下载完整理名字默认开启。 */
 class DownloadPreferences(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("download_prefs", Context.MODE_PRIVATE)
@@ -29,6 +29,22 @@ class DownloadPreferences(context: Context) {
 
     fun setAllowMobileData(value: Boolean) {
         prefs.edit().putBoolean("allow_mobile_data", value).apply()
+    }
+
+    fun tidyNaming(): Boolean = prefs.getBoolean("tidy_naming", true)
+
+    fun setTidyNaming(value: Boolean) {
+        prefs.edit().putBoolean("tidy_naming", value).apply()
+    }
+
+    /**
+     * 「存量补整理」是否已经跑过（第一次升级到带改名功能的版本时，把库里已有的脏名字补整一遍）。
+     * 只跑一次：跑过就落闸门，之后只有新的下载完成事件会触发整理。
+     */
+    fun namingCatchUpDone(): Boolean = prefs.getBoolean("naming_catchup_v1", false)
+
+    fun setNamingCatchUpDone(value: Boolean) {
+        prefs.edit().putBoolean("naming_catchup_v1", value).apply()
     }
 }
 

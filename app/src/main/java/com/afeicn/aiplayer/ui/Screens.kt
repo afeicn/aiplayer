@@ -1321,6 +1321,8 @@ fun SourcesScreen(
     state: SourcesUiState,
     allowMobileData: Boolean,
     onSetAllowMobileData: (Boolean) -> Unit,
+    tidyNaming: Boolean,
+    onSetTidyNaming: (Boolean) -> Unit,
     onBack: () -> Unit,
     onAdd: () -> Unit,
     onToggle: (String, Boolean) -> Unit,
@@ -1469,6 +1471,20 @@ fun SourcesScreen(
                                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Switch(checked = allowMobileData, onCheckedChange = onSetAllowMobileData,
+                                    modifier = Modifier.height(28.dp))
+                            }
+                        }
+                        Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("下载完自动整理剧集名", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text("下载完成后把源站的长标题整理成「剧名 第N集」，改过的名字可以撤销。",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = tidyNaming, onCheckedChange = onSetTidyNaming,
                                     modifier = Modifier.height(28.dp))
                             }
                         }

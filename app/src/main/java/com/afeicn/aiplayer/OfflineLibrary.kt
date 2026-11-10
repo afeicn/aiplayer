@@ -118,8 +118,8 @@ object OfflineLibrary {
     /**
      * 下载条目的显示标题（统一命名规则，见 [EpisodeNaming.displayName]）：
      *
-     *  - 无季：「剧名-集号」（集号整数不补零）→「我不是大师-1」；
-     *  - 有季：「剧名S季-集号」→「我不是大师S1-1」（季从标题识别并剥掉）；
+     *  - 无季：「剧名 第集号集」（集号整数不补零）→「我不是大师 第1集」；
+     *  - 有季：「剧名 S季 第集号集」→「我不是大师 S1 第1集」（季从标题识别并剥掉）；
      *  - 剧名清洗沿用 [MediaTitle]，并去掉 `[全集]`/`[完结]`/`[更新至24集]` 这类尾部状态标注；
      *  - 没有集号时退回原集名，剧名与集名都空时退回「未命名」，绝不出空标题。
      *
@@ -218,7 +218,7 @@ object OfflineLibrary {
 
     /** 某部剧已下载的集号集合（供选集网格打「已下载」角标）。 */
     fun downloadedEpisodeNumbers(downloads: List<OfflineDownload>, title: String): Set<Int> =
-        episodes(downloads).filter { sameTitle(it.title, title) }.mapNotNull { it.episodeNumber }.toSet()
+        episodes(downloads).filter { sameSeries(it, title) }.mapNotNull { it.episodeNumber }.toSet()
 
     /**
      * 某部剧每集在下载体系里的「当前状态」（供选集网格角标与防重复）。
@@ -230,7 +230,7 @@ object OfflineLibrary {
     fun episodeStatuses(downloads: List<OfflineDownload>, title: String): Map<Int, DownloadTaskState> {
         val result = mutableMapOf<Int, DownloadTaskState>()
         for (download in downloads) {
-            if (!sameTitle(download.item.title, title)) continue
+            if (!sameSeries(download.item, title)) continue
             val index = (download.item.resolveIndex.takeIf { it > 0 })
                 ?: (download.item.episodeNumber.takeIf { it > 0 })
                 ?: episodeNumber(download.item.episodeName)
@@ -269,7 +269,7 @@ object OfflineLibrary {
         episodeName: String = ""
     ): DownloadedEpisode? =
         episodes(downloads).firstOrNull { e ->
-            sameTitle(e.title, title) &&
+            sameSeries(e, title) &&
                 ((e.episodeNumber != null && e.episodeNumber == index) ||
                     (episodeName.isNotBlank() && e.episodeName == episodeName))
         }
@@ -281,6 +281,24 @@ object OfflineLibrary {
         index: Int,
         episodeName: String = ""
     ): Boolean = downloadedEpisode(downloads, title, index, episodeName) != null
+
+    /**
+     * 一条下载记录属不属于这部剧。
+     *
+     * 除了当前剧名，还要比 [OfflineItem.aliases]：名字整理过之后记录里只剩干净剧名，
+     * 而选集面板传进来的是**源站那串原始标题**（站名 + 画质 + 别名），只比新名会让「已下载」角标失效。
+     * 最后一层包含关系是给多源变体兜底的：源站的脏标题里通常原样包含整理后的干净剧名，
+     * 但两三个字的名字太容易误伤，所以只有够长的名字才允许这么比。
+     */
+    private fun sameSeries(item: OfflineItem, title: String): Boolean {
+        if (sameTitle(item.title, title)) return true
+        if (item.aliases.any { sameTitle(it, title) }) return true
+        val stored = MediaTitle.normalize(MediaTitle.core(item.title))
+        val incoming = MediaTitle.normalize(MediaTitle.core(title))
+        return stored.length >= 4 && incoming.length > stored.length && incoming.contains(stored)
+    }
+
+    private fun sameSeries(episode: DownloadedEpisode, title: String): Boolean = sameSeries(episode.item, title)
 
     /** 剧名归一化比对（先洗掉 HTML 残渣，再忽略空白与大小写）。 */
     /**

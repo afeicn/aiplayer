@@ -19,59 +19,59 @@ class EpisodeNamingTest {
 
     @Test
     fun 无季_剧名杠集号() {
-        assertEquals("我不是大师-1", EpisodeNaming.displayName("我不是大师", "第01集", 1))
-        assertEquals("狂飙-4", EpisodeNaming.displayName("狂飙", "第4集", 4))
-        assertEquals("庆余年-12", EpisodeNaming.displayName("庆余年", "", 12))
+        assertEquals("我不是大师 第1集", EpisodeNaming.displayName("我不是大师", "第01集", 1))
+        assertEquals("狂飙 第4集", EpisodeNaming.displayName("狂飙", "第4集", 4))
+        assertEquals("庆余年 第12集", EpisodeNaming.displayName("庆余年", "", 12))
     }
 
     @Test
     fun 有季_季号进S标记且从剧名剥掉() {
         // 「第N季」
-        assertEquals("我不是大师S1-1", EpisodeNaming.displayName("我不是大师 第一季", "第01集", 1))
-        assertEquals("我不是大师S2-3", EpisodeNaming.displayName("我不是大师第2季", "第03集", 3))
+        assertEquals("我不是大师 S1 第1集", EpisodeNaming.displayName("我不是大师 第一季", "第01集", 1))
+        assertEquals("我不是大师 S2 第3集", EpisodeNaming.displayName("我不是大师第2季", "第03集", 3))
         // 「S1」
-        assertEquals("我不是大师S1-1", EpisodeNaming.displayName("我不是大师S1", "第01集", 1))
-        assertEquals("我不是大师S2-3", EpisodeNaming.displayName("我不是大师 S02", "", 3))
+        assertEquals("我不是大师 S1 第1集", EpisodeNaming.displayName("我不是大师S1", "第01集", 1))
+        assertEquals("我不是大师 S2 第3集", EpisodeNaming.displayName("我不是大师 S02", "", 3))
         // 「Season 1」
-        assertEquals("我不是大师S3-2", EpisodeNaming.displayName("我不是大师 Season 3", "第02集", 2))
-        assertEquals("我不是大师S3-2", EpisodeNaming.displayName("我不是大师season3", "", 2))
+        assertEquals("我不是大师 S3 第2集", EpisodeNaming.displayName("我不是大师 Season 3", "第02集", 2))
+        assertEquals("我不是大师 S3 第2集", EpisodeNaming.displayName("我不是大师season3", "", 2))
         // 季在括号里：括号一并消失，不残留「（）」
-        assertEquals("我不是大师S1-1", EpisodeNaming.displayName("我不是大师（S1）", "第01集", 1))
-        assertEquals("我不是大师S1-1", EpisodeNaming.displayName("我不是大师【第一季】", "", 1))
+        assertEquals("我不是大师 S1 第1集", EpisodeNaming.displayName("我不是大师（S1）", "第01集", 1))
+        assertEquals("我不是大师 S1 第1集", EpisodeNaming.displayName("我不是大师【第一季】", "", 1))
         // 中文数字季
-        assertEquals("我不是大师S12-5", EpisodeNaming.displayName("我不是大师第十二季", "", 5))
+        assertEquals("我不是大师 S12 第5集", EpisodeNaming.displayName("我不是大师第十二季", "", 5))
     }
 
     @Test
     fun 标题里没有季信息_不加S() {
-        assertEquals("我不是大师-1", EpisodeNaming.displayName("我不是大师", "", 1))
-        assertEquals("我不是大师-1", EpisodeNaming.displayName("我不是大师[全集]", "", 1))
+        assertEquals("我不是大师 第1集", EpisodeNaming.displayName("我不是大师", "", 1))
+        assertEquals("我不是大师 第1集", EpisodeNaming.displayName("我不是大师[全集]", "", 1))
         // 名字里的数字不是季（避免「流浪地球2」被当成 S2）
-        assertEquals("流浪地球2-1", EpisodeNaming.displayName("流浪地球2", "", 1))
+        assertEquals("流浪地球2 第1集", EpisodeNaming.displayName("流浪地球2", "", 1))
     }
 
     @Test
     fun 集号补零输入_输出整数不补零() {
-        assertEquals("我不是大师-1", EpisodeNaming.displayName("我不是大师", "第01集", 1))
-        assertEquals("我不是大师-9", EpisodeNaming.displayName("我不是大师", "EP09", 9))
-        assertEquals("我不是大师-10", EpisodeNaming.displayName("我不是大师", "第010集", 10))
+        assertEquals("我不是大师 第1集", EpisodeNaming.displayName("我不是大师", "第01集", 1))
+        assertEquals("我不是大师 第9集", EpisodeNaming.displayName("我不是大师", "EP09", 9))
+        assertEquals("我不是大师 第10集", EpisodeNaming.displayName("我不是大师", "第010集", 10))
     }
 
     @Test
     fun 集名为中文数字_能解析成阿拉伯数字() {
         assertEquals(11, EpisodeNaming.episodeNumber("第十一集"))
-        assertEquals("我不是大师-11", EpisodeNaming.displayName("我不是大师", "第十一集", null))
-        assertEquals("我不是大师-2", EpisodeNaming.displayName("我不是大师", "第2回", null))
+        assertEquals("我不是大师 第11集", EpisodeNaming.displayName("我不是大师", "第十一集", null))
+        assertEquals("我不是大师 第2集", EpisodeNaming.displayName("我不是大师", "第2回", null))
     }
 
     @Test
     fun 集号优先取入参_入参缺失才从集名解析() {
         // 入参优先（即使集名里写的是别的号）
-        assertEquals("我不是大师-7", EpisodeNaming.displayName("我不是大师", "第03集", 7))
+        assertEquals("我不是大师 第7集", EpisodeNaming.displayName("我不是大师", "第03集", 7))
         // 入参为 null → 从集名解析
-        assertEquals("我不是大师-3", EpisodeNaming.displayName("我不是大师", "第03集", null))
+        assertEquals("我不是大师 第3集", EpisodeNaming.displayName("我不是大师", "第03集", null))
         // 入参与集名都没有 → 退回原集名，不自造集号
-        assertEquals("我不是大师-序章", EpisodeNaming.displayName("我不是大师", "序章", null))
+        assertEquals("我不是大师 序章", EpisodeNaming.displayName("我不是大师", "序章", null))
         // 什么都没有 → 只剩剧名，绝不出空标题
         assertEquals("我不是大师", EpisodeNaming.displayName("我不是大师", "", null))
         assertEquals("未命名", EpisodeNaming.displayName("", "", null))
@@ -79,20 +79,20 @@ class EpisodeNamingTest {
 
     @Test
     fun 标题带状态标注_尾部标注被剥掉() {
-        assertEquals("我不是大师-1", EpisodeNaming.displayName("我不是大师[全集]", "第01集", 1))
-        assertEquals("我不是大师-1", EpisodeNaming.displayName("我不是大师【完结】", "", 1))
-        assertEquals("我不是大师-1", EpisodeNaming.displayName("我不是大师（更新至24集）", "", 1))
-        assertEquals("我不是大师-1", EpisodeNaming.displayName("我不是大师 全集", "", 1))
+        assertEquals("我不是大师 第1集", EpisodeNaming.displayName("我不是大师[全集]", "第01集", 1))
+        assertEquals("我不是大师 第1集", EpisodeNaming.displayName("我不是大师【完结】", "", 1))
+        assertEquals("我不是大师 第1集", EpisodeNaming.displayName("我不是大师（更新至24集）", "", 1))
+        assertEquals("我不是大师 第1集", EpisodeNaming.displayName("我不是大师 全集", "", 1))
         // 同一个标题叠了多种标注也能剥干净
-        assertEquals("我不是大师S1-1", EpisodeNaming.displayName("我不是大师[全集]（第一季）[完结]", "", 1))
+        assertEquals("我不是大师 S1 第1集", EpisodeNaming.displayName("我不是大师[全集]（第一季）[完结]", "", 1))
     }
 
     @Test
     fun 标题本身含数字_不被误当集号或季() {
-        assertEquals("请回答1988-3", EpisodeNaming.displayName("请回答1988", "第03集", 3))
-        assertEquals("1921-1", EpisodeNaming.displayName("1921", "", 1))
+        assertEquals("请回答1988 第3集", EpisodeNaming.displayName("请回答1988", "第03集", 3))
+        assertEquals("1921 第1集", EpisodeNaming.displayName("1921", "", 1))
         // 作品名里的中文字不是季/集
-        assertEquals("三体-2", EpisodeNaming.displayName("三体", "第02集", 2))
+        assertEquals("三体 第2集", EpisodeNaming.displayName("三体", "第02集", 2))
     }
 
     @Test
@@ -171,7 +171,7 @@ class EpisodeNamingTest {
         ).sortedWith(EpisodeNaming.EPISODE_ORDER)
         assertEquals(listOf(1, 2, 10), list.map { it.episodeNumber })
         assertEquals(
-            listOf("我不是大师-1", "我不是大师-2", "我不是大师-10"),
+            listOf("我不是大师 第1集", "我不是大师 第2集", "我不是大师 第10集"),
             list.map { OfflineLibrary.displayTitle(it) }
         )
     }
@@ -215,7 +215,7 @@ class EpisodeNamingTest {
         assertEquals(1, groups.size)
         assertEquals(listOf(1, 2), groups[0].episodes.map { it.episodeNumber })
         assertEquals(
-            listOf("我不是大师-1", "我不是大师-2"),
+            listOf("我不是大师 第1集", "我不是大师 第2集"),
             groups[0].episodes.map { OfflineLibrary.displayTitle(it) }
         )
     }

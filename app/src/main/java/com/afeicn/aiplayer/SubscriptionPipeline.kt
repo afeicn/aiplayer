@@ -88,7 +88,8 @@ object SubscriptionPipeline {
         totalEpisodes: Int = 0,
         detailUrl: String = "",
         cover: String = "",
-        blurb: String = ""
+        blurb: String = "",
+        year: String = ""
     ): OfflineItem =
         OfflineItem(
             id = "",
@@ -104,7 +105,8 @@ object SubscriptionPipeline {
             totalEpisodes = totalEpisodes,
             // 记住这部剧的详情页：「继续下载」凭它重抓集数，不用回搜索页从头搜。
             detailUrl = detailUrl,
-            blurb = blurb
+            blurb = blurb,
+            year = year
         )
 
     /** 音频直链 → 离线项（kind=AUDIO，走 ProgressiveDownloader，不是 HLS）。 */

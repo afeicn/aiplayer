@@ -4,8 +4,8 @@ package com.afeicn.aiplayer
  * 下载条目的命名规则（纯函数，不碰 Android 框架，方便纯 JVM 单测）。
  *
  * 统一格式（[displayName]）：
- *  - 没有季：`{剧名}-{集号}` → `我不是大师-1`
- *  - 有季：`{剧名}S{季}-{集号}` → `我不是大师S1-1`
+ *  - 没有季：`{剧名} 第{集号}集` → `我不是大师 第1集`
+ *  - 有季：`{剧名} S{季} 第{集号}集` → `我不是大师 S1 第1集`
  *  - 目录模式（`inDirectory = true`，见 [fileName]）：只出 `{集号}` 或 `S{季}-{集号}`
  *    （调用方已把文件放进以剧名命名的目录，文件名里再带剧名就重复了）
  *
@@ -111,10 +111,14 @@ object EpisodeNaming {
         val number = episodeNumber ?: episodeNumber(episodeName)
         val effectiveSeason = season?.takeIf { it > 0 } ?: seasoned.number
         val label = episodeLabel(effectiveSeason, number, name)
+        // 列表里读的是「剧名 第N集」（有季 → 「剧名 S2 第N集」）；`剧名-8` 那种紧凑写法在
+        // 一屏几十条下载里看不出是集号，改名后更要一眼能看出看的第几集。
+        val shown = if (number != null) {
+            if (effectiveSeason != null) "S$effectiveSeason 第${number}集" else "第${number}集"
+        } else label
         return when {
             inDirectory -> label ?: base.ifEmpty { "未命名" }
-            // 有季时集号标签自己带 S 前缀（`剧名S1-3`），无季才是 `剧名-3`。
-            base.isNotEmpty() && label != null -> if (effectiveSeason != null) "$base$label" else "$base-$label"
+            base.isNotEmpty() && shown != null -> "$base $shown"
             base.isNotEmpty() -> base
             else -> when {
                 name.isNotEmpty() -> name

@@ -20,6 +20,12 @@ fun interface LlmTransport {
     fun complete(systemPrompt: String, userPrompt: String, model: String, apiKey: String): String
 }
 
+/**
+ * 标题清洗的一条结果。[raw] 是送出去的那条原标题（用它对回具体的下载记录），
+ * [season]、[episode] 为 0 表示模型也认不出，调用方退回规则解析。
+ */
+data class TidyHint(val raw: String, val series: String, val season: Int, val episode: Int)
+
 class DeepSeekClient(
     private val transport: LlmTransport,
     private val apiKey: String,
@@ -63,6 +69,20 @@ class DeepSeekClient(
             transport.complete(DeepSeekPrompt.siteNameSystem(), DeepSeekPrompt.siteNameUser(pageUrl, html), model, apiKey)
         }.getOrNull() ?: return null
         return DeepSeekResponseParser.parseSiteName(raw)
+    }
+
+    /**
+     * 一批「垃圾标题」→ 片名/季/集。整批一次问完（[titles] 全送），调用方据此做到同一批只调一次。
+     *
+     * 只在规则剥不干净时调用：常规标题用规则就能出片名，没必要花 token。
+     * Key 空、标题空、请求失败都返回空列表，绝不抛异常。
+     */
+    fun extractTidyHints(titles: List<String>): List<TidyHint> {
+        if (apiKey.isBlank() || titles.isEmpty()) return emptyList()
+        val raw = runCatching {
+            transport.complete(DeepSeekPrompt.tidySystem(), DeepSeekPrompt.tidyUser(titles), model, apiKey)
+        }.getOrNull() ?: return emptyList()
+        return DeepSeekResponseParser.parseTidyHints(raw)
     }
 }
 

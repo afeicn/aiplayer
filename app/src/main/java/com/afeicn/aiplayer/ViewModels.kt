@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -269,6 +270,8 @@ class EpisodeSheetViewModel : ViewModel() {
     private var pageDetailUrl: String = ""
     /** 这部剧的海报 URL（搜索结果或详情页提取）：下载记录落库时带上，「已下载」卡才有图。 */
     private var sheetCover: String = ""
+    /** 上映年份（搜索结果里带就带上）：电影改名要拼「片名 (年份)」。 */
+    private var sheetYear: String = ""
 
     /**
      * 在线搜索结果卡：有线路走直链，否则抓第一个详情页。
@@ -276,6 +279,7 @@ class EpisodeSheetViewModel : ViewModel() {
      */
     fun load(vod: AggregatedVod, pinnedHit: SourceHit? = null) {
         sheetCover = vod.pic
+        sheetYear = vod.year
         if (vod.pic.isNotBlank()) {
             // 搜索结果带图：顺手把「最近浏览」里同名作品的空封面补上。
             AppContainer.playbackProgress.patchRecentCover(vod.name, vod.pic)
@@ -338,6 +342,7 @@ class EpisodeSheetViewModel : ViewModel() {
     /** 离线剧「继续下载」：先定位详情页（老数据按剧名+站点兜底搜索），再抓集数。 */
     fun loadForSeries(series: DownloadedSeries) {
         sheetCover = series.cover
+        sheetYear = ""
         val target = ContinueDownloadRules.targetOf(series)
         if (target == null) {
             _state.value = EpisodeSheetUiState(title = series.title, error = ContinueDownloadRules.NO_SOURCE)
@@ -480,7 +485,7 @@ class EpisodeSheetViewModel : ViewModel() {
                 val episode = EpisodeLink(index, line.name, line.url)
                 val item = SubscriptionPipeline.offlineItemForEpisode(
                     title, source, episode, onlineStream(source, line, title),
-                    totalEpisodes = directLines.size, cover = sheetCover
+                    totalEpisodes = directLines.size, cover = sheetCover, year = sheetYear
                 )
                 when (OfflineDownloadManager.enqueue(AppContainer.appContext, item)) {
                     EnqueueResult.STARTED, EnqueueResult.WAITING_NETWORK -> started++
@@ -531,6 +536,12 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
     private val _allowMobileData = MutableStateFlow(AppContainer.downloadPrefs.allowMobileData())
     val allowMobileData: StateFlow<Boolean> = _allowMobileData.asStateFlow()
 
+    private val _tidyNaming = MutableStateFlow(AppContainer.downloadPrefs.tidyNaming())
+    val tidyNaming: StateFlow<Boolean> = _tidyNaming.asStateFlow()
+
+    /** 下载收尾整理名字的结果：界面据此给一条能撤销的反馈。 */
+    val namingTidy: SharedFlow<OfflineDownloadManager.NamingTidyResult> = OfflineDownloadManager.namingTidyFlow
+
     private var pollJob: Job? = null
 
     /** 进度轮询：800ms 刷一次 DownloadManager 快照（进度条、状态角标都靠它推进）。 */
@@ -572,6 +583,14 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         _allowMobileData.value = value
         OfflineDownloadManager.onNetworkPreferenceChanged()
     }
+
+    fun setTidyNaming(value: Boolean) {
+        AppContainer.downloadPrefs.setTidyNaming(value)
+        _tidyNaming.value = value
+    }
+
+    /** 撤销一整批改名（名字与集号进度都还原），返回还原条数。 */
+    fun undoNamingTidy(batchId: String): Int = OfflineDownloadManager.undoNamingTidy(batchId)
 }
 
 // ==================== 首页（离线库） ====================

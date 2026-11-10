@@ -100,8 +100,8 @@ class OfflineLibraryTest {
     }
 
     @Test
-    fun displayTitle_有剧名有集号_拼成剧名杠集号() {
-        assertEquals("狂飙-4", OfflineLibrary.displayTitle("狂飙", "第4集", 4, MediaKind.VIDEO))
+    fun displayTitle_有剧名有集号_拼成剧名第N集() {
+        assertEquals("狂飙 第4集", OfflineLibrary.displayTitle("狂飙", "第4集", 4, MediaKind.VIDEO))
     }
 
     @Test
@@ -121,13 +121,13 @@ class OfflineLibraryTest {
 
     @Test
     fun displayTitle_音频条目_用同一套命名规则() {
-        assertEquals("睡前故事-4", OfflineLibrary.displayTitle("睡前故事", "音频4", 4, MediaKind.AUDIO))
+        assertEquals("睡前故事 第4集", OfflineLibrary.displayTitle("睡前故事", "音频4", 4, MediaKind.AUDIO))
     }
 
     @Test
     fun displayTitle_下载条目重载_透传字段与媒体类型() {
         val episode = OfflineLibrary.toEpisode(dl(item("1", "狂飙", episodeName = "第4集")))
-        assertEquals("狂飙-4", OfflineLibrary.displayTitle(episode))
+        assertEquals("狂飙 第4集", OfflineLibrary.displayTitle(episode))
         assertEquals("4", OfflineLibrary.fileName(episode))
     }
 

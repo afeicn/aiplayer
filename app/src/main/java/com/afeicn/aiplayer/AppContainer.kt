@@ -128,4 +128,23 @@ class PlaybackProgressStore(context: Context) {
         val patched = RecentPlayLog.patchCover(current, title, cover)
         if (patched != current) prefs.edit().putString("recent", RecentPlayLog.encode(patched)).apply()
     }
+
+    /**
+     * 下载记录改名后同步续播侧的三处剧名键：集号进度、`last_series`、最近浏览。
+     * 漏掉哪一处，那一处就从此读不到续播（按垃圾标题落的键，新名字查不到）。
+     * 播放位置 `pos:<uri>` 按 URI 存、下载 URL 不变，不参与改名。
+     */
+    fun renameSeries(from: String, to: String) {
+        val old = MediaTitle.clean(from)
+        val fresh = MediaTitle.clean(to)
+        if (old.isEmpty() || fresh.isEmpty() || MediaTitle.same(old, fresh)) return
+        episodes.moveTitle(old, fresh)
+        val last = lastSeriesTitle()
+        if (last != null && MediaTitle.same(last, old)) {
+            prefs.edit().putString("last_series", fresh).apply()
+        }
+        val current = recentPlays()
+        val renamed = RecentPlayLog.rename(current, old, fresh)
+        if (renamed != current) prefs.edit().putString("recent", RecentPlayLog.encode(renamed)).apply()
+    }
 }

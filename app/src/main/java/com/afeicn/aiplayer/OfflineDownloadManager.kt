@@ -26,7 +26,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -79,6 +83,9 @@ object OfflineDownloadManager {
     private var index: DefaultDownloadIndex? = null
     private var store: OfflineStore? = null
     private var prefs: DownloadPreferences? = null
+
+    /** 改名台账（原名字 → 新名字 → 剧名 → 季集号 → 来源），用来回溯与按批撤销。 */
+    private var renameStore: EpisodeRenameStore? = null
     private val failureByDownloadId = mutableMapOf<String, Throwable>()
 
     /** 超级岛同步需要 Context；只存 applicationContext，避免泄漏 Activity。 */
@@ -115,6 +122,7 @@ object OfflineDownloadManager {
         cache = simpleCache
         val localStore = OfflineStore(ctx)
         store = localStore
+        renameStore = EpisodeRenameStore(ctx)
         val localIndex = DefaultDownloadIndex(database)
         index = localIndex
         val downloaderFactory = OfflineDownloaderFactory(ctx, simpleCache, localStore)
@@ -135,6 +143,8 @@ object OfflineDownloadManager {
                 } else {
                     failureByDownloadId.remove(download.request.id)
                 }
+                // 下载完的这一条先攒着，等一批都完成再统一整理名字（见 queueNamingTidy）。
+                if (download.state == Download.STATE_COMPLETED) queueNamingTidy(listOf(download.request.id))
                 refresh()
             }
             override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
@@ -166,6 +176,7 @@ object OfflineDownloadManager {
                 runCatching { localStore.migrateIfNeeded() }.getOrDefault(false)
             }
             if (changed) refresh()
+            queueNamingCatchUp()
         }
         return dm
     }
@@ -213,6 +224,187 @@ object OfflineDownloadManager {
         // 无论入队结果如何（含重复/非法/无空间）都立即刷新，确保占位记录不再展示为「获取地址中」。
         refresh()
     }
+
+    // ==================== 下载收尾：整理名字 ====================
+
+    /**
+     * 一趟整理的结果，界面据此给一条反馈（并挂「撤销」）。
+     * @param sample 一个改后的文件名，反馈里举这一个例子就够看懂
+     * @param skipped 规则与模型都认不出名字、因此原样没动的条数
+     */
+    data class NamingTidyResult(val batchId: String, val renamed: Int, val sample: String, val usedAi: Boolean, val skipped: Int)
+
+    private val _namingTidy = MutableSharedFlow<NamingTidyResult>(extraBufferCapacity = 8)
+    val namingTidyFlow: SharedFlow<NamingTidyResult> = _namingTidy.asSharedFlow()
+
+    /**
+     * 完成事件攒批的空窗：一次下载整部剧会连着完成几十条，攒够这段时间没有新完成事件才跑一趟。
+     * 这也是「同一批只调一次模型」的实现方式 —— 一趟整理最多一次网络请求。
+     */
+    const val NAMING_TIDY_DEBOUNCE_MS = 4_000L
+
+    /** 一趟整理最多问模型多少条标题（一次请求送完，再多也没必要）。 */
+    private const val NAMING_TIDY_AI_LIMIT = 40
+
+    /** 存量补整理一次最多看多少条记录（刚升级到本功能时库里可能已有几百条脏名字）。 */
+    private const val NAMING_TIDY_CATCHUP_LIMIT = 300
+
+    private val pendingTidyIds = mutableSetOf<String>()
+    private var namingTidyJob: Job? = null
+
+    /**
+     * 把刚完成的条目攒进当前这一批；空窗 [NAMING_TIDY_DEBOUNCE_MS] 内没有新的完成事件就整理这一批。
+     *
+     * 只登记本次任务完成的 id：不扫全库、不碰磁盘目录，用户手动改过的名字（`tidiedAt > 0`）也进不来。
+     */
+    private fun queueNamingTidy(ids: Collection<String>) {
+        if (ids.isEmpty() || store == null || renameStore == null) return
+        if (prefs?.tidyNaming() != true) return
+        pendingTidyIds += ids
+        namingTidyJob?.cancel()
+        namingTidyJob = scope.launch {
+            delay(NAMING_TIDY_DEBOUNCE_MS)
+            val batch = pendingTidyIds.toSet()
+            pendingTidyIds.clear()
+            runNamingTidy(batch)
+        }
+    }
+
+    /**
+     * 第一次带这个功能时，库里的下载用的还是源站那串脏名字，补一趟整理，
+     * 否则用户升级后看到的还是原来那副样子。同一份数据只补这一次（prefs 里的闸门），
+     * 之后只有新的完成事件会触发。范围仍然只有自己的下载记录，不扫磁盘。
+     */
+    private suspend fun queueNamingCatchUp() {
+        val localStore = store ?: return
+        val preferences = prefs ?: return
+        if (!preferences.tidyNaming() || preferences.namingCatchUpDone()) return
+        preferences.setNamingCatchUpDone(true)
+        val ids = withContext(Dispatchers.IO) {
+            localStore.items()
+                .filter { it.tidiedAt == 0L && it.resolveDetailUrl.isBlank() }
+                .take(NAMING_TIDY_CATCHUP_LIMIT)
+                .map { it.id }
+        }
+        queueNamingTidy(ids)
+    }
+
+    /**
+     * 整理一批下载记录的名字：规则先挖（季、集号、年份都优先用落库的结构化字段），
+     * 规则认不出的那几条才问一次模型；一次读一次写，写成功才记台账、才搬续播进度键。
+     *
+     * 不动的东西：`id`（SHA-256(url)）、`url`、请求头 —— 缓存命中、按 id 删除、`pos:<uri>` 播放位置
+     * 全靠这三样，所以改名对播放与续播没有影响（按剧名做键的集号进度由 renameSeries 跟着搬）。
+     */
+    private suspend fun runNamingTidy(ids: Set<String>) {
+        // 整理只是收尾的加分项：里面任何一步出问题（坏 JSON、模型返回意外形状）都不能连累下载本身，
+        // 更不能让整个进程挂掉。失败就当作这一批没整理，下次完成事件再试。
+        runCatching { runNamingTidyInner(ids) }
+    }
+
+    private suspend fun runNamingTidyInner(ids: Set<String>) {
+        val localStore = store ?: return
+        val ledger = renameStore ?: return
+        if (prefs?.tidyNaming() != true) return
+        val all = withContext(Dispatchers.IO) { localStore.items() }
+        val byId = all.associateBy { it.id }
+        val candidates = all.filter { it.id in ids && it.tidiedAt == 0L && it.resolveDetailUrl.isBlank() }
+        if (candidates.isEmpty()) return
+
+        val needsModel = candidates.filter { EpisodeTitleRules.needsModel(it) }
+        var usedAi = false
+        val hints = if (needsModel.isEmpty()) emptyMap() else AppContainer.aiClientOrNull()?.let { client ->
+            usedAi = true
+            withContext(Dispatchers.IO) {
+                client.extractTidyHints(needsModel.map { it.title }.distinct().take(NAMING_TIDY_AI_LIMIT))
+            }.associateBy { it.raw.trim() }
+        }.orEmpty()
+
+        // 撞名要比对整库已有的文件名，不然改完两部剧会撞成同一个名字同一个集号。
+        val takenNames = all.filterNot { it.id in ids }.map { EpisodeTitleRules.currentFileName(it) }.toSet()
+        val batch = EpisodeTitleRules.planBatch(candidates, hints, takenNames)
+        val now = System.currentTimeMillis()
+        val updates = mutableMapOf<String, OfflineItem>()
+        batch.plans.forEach { plan ->
+            byId[plan.id]?.let { current ->
+                updates[plan.id] = current.copy(
+                    title = plan.newTitle,
+                    episodeName = plan.newEpisodeName,
+                    season = plan.season,
+                    episodeNumber = plan.episode,
+                    aliases = plan.aliases,
+                    tidiedAt = now
+                )
+            }
+        }
+        // 本来就已经是这个名字的：只补时间戳，下一批不再重复审它。
+        (batch.settledIds - updates.keys).forEach { id ->
+            byId[id]?.let { updates[id] = it.copy(tidiedAt = now) }
+        }
+        if (updates.isEmpty()) return
+
+        val applied = localStore.renameItems(updates)
+        if (applied.isEmpty()) return
+        val tidyBatchId = "tidy-" + now.toString(36)
+        val appliedPlans = batch.plans.filter { it.id in applied }
+        ledger.append(appliedPlans.map { plan ->
+            EpisodeRename(
+                id = plan.id,
+                batchId = tidyBatchId,
+                oldTitle = plan.oldTitle,
+                newTitle = plan.newTitle,
+                oldEpisodeName = plan.oldEpisodeName,
+                newEpisodeName = plan.newEpisodeName,
+                oldFileName = plan.oldFileName,
+                newFileName = plan.newFileName,
+                folder = plan.folder,
+                season = plan.season,
+                episode = plan.episode,
+                sourceName = plan.sourceName,
+                at = now,
+                fromAi = plan.fromAi
+            )
+        })
+        // 集号进度按剧名做键（`ep:` / `eptotal:`），改名后要搬到新键；最近浏览与 last_series 同理。
+        appliedPlans.forEach { AppContainer.playbackProgress.renameSeries(it.oldTitle, it.newTitle) }
+        _namingTidy.emit(
+            NamingTidyResult(
+                batchId = tidyBatchId,
+                renamed = appliedPlans.size,
+                sample = appliedPlans.firstOrNull()?.newFileName.orEmpty(),
+                usedAi = usedAi,
+                skipped = batch.unresolvedIds.size
+            )
+        )
+        refresh()
+    }
+
+    /**
+     * 撤销一批改名：名字与集名还原，集号进度键搬回原名，台账摘掉这一批。
+     *
+     * `tidiedAt` 故意保留 —— 撤销就是明确表示不要用自动起的名字，之后的巡检不能再把它改回去。
+     * @return 真正还原的条数（0 表示这一批已经不存在，比如条目已被删除）
+     */
+    fun undoNamingTidy(batchId: String): Int {
+        val localStore = store ?: return 0
+        val ledger = renameStore ?: return 0
+        val entries = ledger.entriesOf(batchId)
+        if (entries.isEmpty()) return 0
+        val byId = localStore.items().associateBy { it.id }
+        val updates = entries.mapNotNull { entry ->
+            byId[entry.id]?.let { entry.id to it.copy(title = entry.oldTitle, episodeName = entry.oldEpisodeName) }
+        }.toMap()
+        localStore.renameItems(updates)
+        entries.forEach { entry ->
+            if (entry.id in updates) AppContainer.playbackProgress.renameSeries(entry.newTitle, entry.oldTitle)
+        }
+        ledger.removeBatch(batchId)
+        refresh()
+        return updates.size
+    }
+
+    /** 改名台账（回溯用，界面不铺开；调试与排查时按批次查对照）。 */
+    fun renameLog(): List<EpisodeRename> = renameStore?.all().orEmpty()
 
     /** 解析失败：占位记录仍在库里，离开 [ _resolvingIds ] 后即以 FAILED（获取地址失败）展示。 */
     fun failResolving(placeholderId: String) {

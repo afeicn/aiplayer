@@ -245,3 +245,36 @@
 - 未验证：真实源「取完集数后入队」那半段没跑完就 force-stop 了——booksru 要过 Cloudflare（约 17 秒），跑完会给源站压 80 多个下载任务。后半段文案与选集面板的下载按钮是同一条 `download()`，那条链路在 T-0012 / T-0014 的 booksru 下载实测里已过。真机交互（点卡进详情、点圆下载、圆点行横滚）由用户自测；本任务只在无头模拟器上装过
 - 备注：推荐位（`recommendationItems`）仍调 `VodRow(vod, onClick)`，`onDownloadFrom = null` → 不画圆点、保留原「N 个源」胶囊；`load(vod, pinnedHit)` 的钉源分支只在点圆时传入，选集面板原有 `load(vod)` 行为不变
 - 状态更新：2026-11-10 done（662 单测 0 失败；debug 对照卡 + 真实搜索卡 + 真实 snackbar 三张取证）
+
+### T-0018 · 下载收尾整理名字（`<剧名>/<剧名> 第N集.mp4`），规则挖不出才问模型，可回溯可撤销
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码 + JVM 对照表 + 模拟器截图取证）
+- 状态：done
+- 范围：EpisodeTitleRules.kt（新增，纯 JVM 命名与清洗规则）、EpisodeRenameStore.kt（新增，改名台账 + codec）、OfflineStore.kt（`OfflineItem` 加 `year` / `aliases` / `tidiedAt` + 编解码 + `renameItems` 单写批量替换）、OfflineDownloadManager.kt（完成钩子 + 攒批防抖 + 整理一趟 + 撤销 + `namingTidyFlow` + 存量补整理一次）、OfflineLibrary.kt（`sameSeries` 别名匹配 + 显示名口径）、EpisodeNaming.kt（`displayName` 改「剧名 第N集」/「剧名 S2 第N集」）、SubscriptionPipeline.kt + ViewModels.kt（`year` 随下载记录落库、选集面板把搜索结果的年份传下去）、AppContainer.kt（`PlaybackProgressStore.renameSeries`）、EpisodeIndexStore.kt（`moveTitle`）、RecentPlayLog.kt（`rename`）、NetworkStatusMonitor.kt（`DownloadPreferences.tidyNaming` 默认开 + `namingCatchUpDone` 闸门）、ui/Screens.kt + ScreenPreviews.kt + PreviewGalleryActivity.kt（设置「更多设置」新卡片与预览参数）、DeepSeekClient.kt + DeepSeekLinkExtractor.kt（`TidyHint` / `extractTidyHints` / `parseTidyHints` + prompt）、MainActivity.kt（开关接线 + 改名 snackbar 带撤销）；测试新增 EpisodeTitleRulesTest.kt、EpisodeRenameLogTest.kt、DeepSeekTitleTidyTest.kt，EpisodeIndexStoreTest / RecentPlayLogTest 补用例
+- 依据：用户原话「我下载的这些剧还有剧集的名字，能不能用大模型给改一下？也就是每次下载完之后重新整理一下，要不然我都不知道看的是哪一部。你看当前这个剧集，前面很长，都跟名字没关系」
+- 先说清楚改的是哪一层（不是文件改名）：离线缓存由 Media3 按**资源 URL** 分片存（`files/downloads`，一集就是几百个分片），磁盘上没有「一集一个文件」可以 `renameTo`；`app/src/main` 里原本也没有任何 `renameTo` / `MediaStore` / 落盘单文件的代码，只有统计占用时遍历文件树。离线播放拿原 URL 回查缓存。因此整理落在**下载记录的名字**上：`title` / `episodeName` / `season` / `episodeNumber` 改写，并按命名规则算出目录名与文件名写进台账。`id`（SHA-256(url)）、`url`、请求头一个字节都不动 → 缓存命中、按 id 删除、`pos:<uri>` 播放位置三处不受影响（硬约束那条）。
+- 方案要点：
+  ①命名规则 `EpisodeTitleRules`：剧集 `<剧名>/<剧名> 第N集.ext`、有季 `剧名 S2 第N集.ext`、电影（没有集号且已知总集数 ≤ 1）`<片名> (<年份>).mp4`（无年份就只留片名）；画质 / 来源 / 广告词 / 集数进度 / 类型词都不进名字，来源仍在 `sourceName` 字段。清洗链：`MediaTitle.core` 剥括号注解 → 剥 `全81集 / 更新至24集 / 完结 / 全集` → 剥 `HD / 1080P / 蓝光` → 循环剥开头评分与画质前缀（评分要求带小数点或「分」，`2012` 这种片名不被误吃）→ 结尾逐段剥类型词（`年代穿越 / 短剧 / 电视剧 / 喜剧`，剥完至少剩 2 字）→ 非法字符 `/ \ : * ? " < > |` 与控制符换空格、首尾去点与空白、剧名按字符截 40、文件名按 UTF-8 字节截 220（留撞名后缀余量，中文名 3 字节/字，按字符截会顶破 255）。
+  ②取数顺序：`season` / `episodeNumber` / `resolveIndex` / `totalEpisodes` / `year` 这些落库的结构化字段优先，其次标题里的季与集，**最后才是模型**；`needsModel(item)` = 规则既给不出剧名又给不出集号时才为真。模型兜底 `DeepSeekClient.extractTidyHints(titles)`：整批一次请求（`response_format = json_object`，沿用既有 `HttpLlmTransport` 与 `DeepSeekResponseParser`，没新起一套），返回 `TidyHint(raw, series, season, episode)`，认不出填 0、片名 >60 字丢弃、按 `raw` 去重；`merge` 只补规则没挖到的字段，模型给的集号不覆盖已落库的 `episodeNumber`。规则与模型都给不出名字 → **这条不动**，也不写 `tidiedAt`（以后模型可用了还能再认）。
+  ③防抖（同一批只调一次模型）：`onDownloadChanged` 只在 `STATE_COMPLETED` 时把 id 投进 `pendingTidyIds`，每来一条就重置 `NAMING_TIDY_DEBOUNCE_MS = 4s` 的延时，空窗内没有新完成事件才跑一趟；一趟里最多一次模型请求、最多送 40 条标题。整趟包在 `runCatching` 里：改名是收尾的加分项，坏 JSON / 模型返回意外形状都不能连累下载、更不能挂进程。
+  ④落库可回溯可撤销：`EpisodeRenameStore`（prefs `episode_rename` / `log_v1`，只留最近 600 条）一条记全 `id / batchId / oldTitle→newTitle / oldEpisodeName→newEpisodeName / oldFileName→newFileName / folder / season / episode / sourceName / at / fromAi`；`fromAi` 用来核对哪些名字真是模型给的。撤销 `undoNamingTidy(batchId)` 按批还原名字、把 `ep:` 键搬回去、台账摘掉这一批；MainActivity 的改名 snackbar 挂「撤销」。撤销后 `tidiedAt` **保留**——用户撤销就是明确不要用自动名字，后续巡检不能再改回去（也覆盖「不动用户手动命名的文件」）。
+  ⑤安全：只处理本次完成事件里的 id（不扫全盘、不扫全库）；`tidiedAt > 0` 的条目直接跳过（已整理过 / 撤销过的不再覆盖）；`OfflineStore.renameItems` 一次读一次写，两次读之间被删掉的 id 跳过、只给真正落盘的条目写台账（不会留半截、台账里不会出现库里没有的记录）；撞名在批内与全库既有文件名上都比一遍，加 ` (2) / (3)`，扩展名不参与。
+  ⑥播放与续播怎么跟随：`EpisodeIndexStore.moveTitle` 把 `ep:` / `eptotal:` 从旧剧名键搬到新剧名键（先写后删、取较大值不回退、连带清掉老标题分裂出的变体键、99/15 这类越界脏值按原值搬不被掩成 0）；`PlaybackProgressStore.renameSeries` 再顺手改 `last_series` 与 `recent`（`RecentPlayLog.rename` 纯函数，撞名留 `timeMillis` 最新的一条）；`pos:<uri>` 一处没碰。选集面板的「已下载」角标拿的是**源站那串脏标题**去比，改名后只剩干净剧名会对不上 → 改名时把原名与 `$` 别名段写进 `aliases`，`OfflineLibrary.sameSeries` 比当前名 + 别名，再加一层「够长的名字允许被包含」（源站脏标题里通常原样含干净剧名；短于 4 字的名字不走这层，避免误伤）。
+  ⑦开关与存量：设置「更多设置」新增卡片「下载完自动整理剧集名」，`DownloadPreferences.tidyNaming` **默认开启**（沿用 `allowMobileData` 那套 prefs + StateFlow + Switch 写法）。第一次升级到本功能时库里已有的脏名字补整一次（`namingCatchUpDone` 闸门，最多 300 条，只读自己的下载记录），之后只有新的完成事件触发。
+  ⑧显示名口径：`EpisodeNaming.displayName` 从 `剧名-8` / `剧名S1-3` 改成「剧名 第8集」/「剧名 S2 第3集」——用户要的就是这个形式，`剧名-8` 在一屏几十条里看不出那是集号；目录模式的 `fileName`（`S1-3` / `12`）与 `episodeLabel` 未改，仅 `displayName` 变。
+- 验证：2026-11-10 `./gradlew :app:assembleDebug :app:testDebugUnitTest --rerun-tasks` 退出码 0（全量 705 用例 0 失败、2 跳过）。新增 `EpisodeTitleRulesTest` 15 例（正常剧集 / 标题带季 / 电影带年份与缺年份 / 垃圾标题规则就能剥干净且不调模型 / 只剩画质与集数时交给模型且 `fromAi` / 模型集号不覆盖落库集号 / 撞名加后缀（批内与既有文件名两种） / 非法字符与超长截断 / 整理过的不再改名 / 本来对的条目不出计划但算已整理 / 认不出名字不标记 / 没有集号又不是电影不改名 / 扩展名从 URL 兜底）、`EpisodeRenameLogTest` 7 例（台账记全、按批取回与摘掉、单条坏了只丢那一条、整段坏 JSON 返回空、老库缺 `year/aliases/tidiedAt` 补默认值、别名读回、新名不重复进别名）、`DeepSeekTitleTidyTest` 11 例（模型输出解析与 Key 空不发请求）、`EpisodeIndexStoreTest` +6、`RecentPlayLogTest` +4。
+  - 改前/改后对照（同一趟 `planBatch` 真实输出，含台账 JSON）：
+    `庆余年 第二季 S2 第8集.m3u8` → `庆余年 S2 第8集.m3u8`；
+    `我不是大师（S2 S2 第3集.mp4` → `我不是大师 S2 第3集.mp4`；
+    `HD 1080P 热辣滚烫 喜剧 (2024).mp4` → `热辣滚烫 (2024).mp4`（电影，`episodeName` 留空不拼「第0集」）；
+    `1.0 全81集 庆余年全世界都以为我是废物太子$庆余年之大凉太子爷 年代穿越 第3集.m3u8` → `庆余年全世界都以为我是废物太子 第3集.m3u8`（规则就够，`ai=false`，别名留下原名与 `$` 后那段）；
+    `飞速影院】HD 1080P 更新至24集 完整版.mp4` → `暗刃 第7集.mp4`（规则认不出，模型给名与集号，`ai=true`，这一批只发一次请求）；
+    `庆余年 第二季 S2 第8集.m3u8` → `庆余年 S2 第8集 (2).m3u8`（同集两源撞名）；
+    另有一条片名本来干净的「三体 (2023)」——没出改名计划、只补 `tidiedAt`（本来对的不乱动）。
+  - `naming_tidy_setting.png`（模拟器 compat_api33，debug 画廊 `--es screen sources` 点「更多设置 展开」）：新卡片排在「允许移动数据下载」之后、「AI 智能解析」之前，样式与前者一致，Switch 实测为开（默认值），bounds 标题 [84,1122][458,1185]、说明两行 [84,1193][859,1319]。
+  - `downloads_named_rows.png`（debug 画廊 `--es screen downloads`）：下载行标题实测渲染成「三体 第8集」（新口径）。
+- 未验证：真机上「下载完成 → 4s 攒批 → 改名 → snackbar 撤销 → 离线播放仍能命中缓存」这条整链没跑完——模拟器上没有任何离线记录，跑通要先从订阅源真下一集（Cloudflare + 给源站压任务），按约定装机与真实下载由用户自测。规则层与台账层是 JVM 直测，`OfflineDownloadManager` 的编排（object + Context）没有单测，与工程里该类既有的测试口径一致。模型那一路只测了解析与「Key 空不发请求」，没真联网。
+- 备注：`EpisodeRename.oldFileName` 里的「改前文件名」是按记录**现在的名字**同一套规则拼出来的展示串（缓存里从来没有那个文件），只为对照可读；真正参与匹配的是 `title` / `aliases`。存量补整理一次的上限 300 条，超出的老条目要靠新的完成事件或后续版本再整。
+- 状态更新：2026-11-10 done（705 单测 0 失败；7 条改前/改后对照 + 设置开关与下载行两张实测截图）
