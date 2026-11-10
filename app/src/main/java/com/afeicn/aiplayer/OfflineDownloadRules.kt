@@ -68,6 +68,32 @@ enum class EnqueueResult { STARTED, DUPLICATE, NO_SPACE, INVALID_URL, WAITING_NE
 
 object OfflineDownloadRules {
 
+    /** 坏地址特征：反斜杠、空白、引号尖括号，或路径里又嵌了一个 scheme。 */
+    private val URL_BAD_CHARS = Regex("""[\\\s"'<>]""")
+
+    /**
+     * 能不能直接交给下载器。
+     * 播放页里的 JS 转义写法（`https:\/\/cdn\/…`）没还原就被拼成 `https://站点\/\/cdn/…`，
+     * 这种地址只会反复失败，入队和存量巡检都得挡掉。
+     */
+    fun isUsableStreamUrl(url: String): Boolean {
+        val value = url.trim()
+        val lower = value.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        if (URL_BAD_CHARS.containsMatchIn(value)) return false
+        val rest = value.substringAfter("://")
+        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isBlank() || '.' !in authority) return false
+        return "://" !in rest.substringAfter('/', "")
+    }
+
+    /** 一条已落库下载对应的集号（0 表示识别不出来）；链接失效后靠它回详情页找回同一集。 */
+    fun episodeIndexOf(item: OfflineItem): Int =
+        item.episodeNumber.takeIf { it > 0 }
+            ?: EpisodeNaming.episodeNumber(item.episodeName)?.takeIf { it > 0 }
+            ?: EpisodeNaming.episodeNumber(item.title)?.takeIf { it > 0 }
+            ?: 0
+
     /** 用 URL 生成稳定下载 id：同一资源重复点复用同一任务，不重复建。 */
     fun downloadIdFor(url: String): String {
         val digest = MessageDigest.getInstance("SHA-256")

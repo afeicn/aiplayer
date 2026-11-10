@@ -178,3 +178,17 @@
 - 验证：（未跑）
 - 未验证：（未列）
 - 备注：先不动，等用户确认要不要修、以及清洗放在抽取端还是比对端
+
+### T-0014 · 已落库的坏地址记录由 App 自己回原页重新解析，不再要求用户手动删记录
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：in-progress
+- 范围：OfflineDownloadRules.kt（isUsableStreamUrl、episodeIndexOf）；OfflineDownloadManager.kt（enqueue 拦截、启动存量巡检、链接失效自愈、retry 分支）；测试 OfflineDownloadRulesTest.kt
+- 依据：用户原话「这个不是你来解决，你应该在探测的时候由本机解决，要不我每次都要跟你来说，你更新版本吗」。T-0012 修好了新解析，但设备上已有的 12 条错误地址记录仍是坏数据；上一轮建议用户手动删记录重下，被用户否掉。设备 `shared_prefs/offline_downloads.xml` 实测这 12 条并非无迹可寻：每条都带 `detailUrl: https://www.booksru.net/video/810179235.html`、`episodeNumber`、`totalEpisodes`，具备回原页找回同一集的条件
+- 方案要点：①`enqueue` 开头用 `isUsableStreamUrl` 拦坏地址，返回 `INVALID_URL`，不再把错误串写进下载队列；②`onInitialized` 末尾跑一次存量巡检 `healBrokenItems()`，坏地址且 detailUrl、集号齐全的记录删掉旧记录、换成「获取地址中」占位走 `SubscriptionPipeline.reResolve`，重新解析成功后照常入队；③下载因 403/404/410（`LINK_EXPIRED`）失败时 `maybeHealExpiredLink` 自动重取一次；④每条每进程只试一次（`healAttemptedIds`），`healScanning` 防巡检期间 refresh 重入
+- 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 657 用例 0 失败、2 跳过；OfflineDownloadRulesTest 新增 3 例：真实坏记录与路径内嵌第二个 scheme、含空格、相对路径、空串均判不可用；正常 http/https、带 query、带端口、IP 地址均判可用；集号从字段 `episodeNumber` → 集名 → 标题三级回退）
+- 未验证：真机自愈未跑；升级后打开 App 是否把现有 12 条坏记录自动重新解析并重新下载，由用户装新版后观察。巡检依赖 detailUrl 与集号同时存在，历史上缺 detailUrl 的记录不会被自愈（新写入的记录都带）
+- 备注：T-0012 条目「未验证」里写的「旧版留下的 12 条错误地址记录需重新下载覆盖」由本条取代——不需要用户手动删，App 启动后自己处理
+- 状态更新：2026-11-10 done

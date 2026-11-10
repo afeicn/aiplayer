@@ -452,4 +452,39 @@ class OfflineDownloadRulesTest {
         val s1 = OfflineItem(id = "2", title = "仙武传", url = "http://a/2.m3u8", season = 1)
         assertEquals("http://c/p.jpg", OfflineDownloadRules.patchCover(s1, "仙武传 第一季", "http://c/p.jpg").cover)
     }
+
+    // ==================== 地址形态校验 / 自愈所需的集号 ====================
+
+    @Test
+    fun brokenUrlFromJsEscapedPageIsRejected() {
+        // 设备上的真实坏记录：站点域名后面又拼了 CDN 域名，斜杠还是网页里的 JS 转义形态。
+        assertFalse(
+            OfflineDownloadRules.isUsableStreamUrl(
+                """https://www.booksru.net\/\/vip.dytt-tvs.com\/20261015\/41334_b9a460fc\/index.m3u8"""
+            )
+        )
+        assertFalse(OfflineDownloadRules.isUsableStreamUrl("""https://cdn.example.com\/v.m3u8"""))
+        // 路径里又嵌了一个 scheme：两个地址被拼在一起。
+        assertFalse(OfflineDownloadRules.isUsableStreamUrl("https://a.example.com/https://b.example.com/v.m3u8"))
+        assertFalse(OfflineDownloadRules.isUsableStreamUrl("https://cdn.example.com/a b/v.m3u8"))
+        assertFalse(OfflineDownloadRules.isUsableStreamUrl("/videos/ep1.m3u8"))
+        assertFalse(OfflineDownloadRules.isUsableStreamUrl(""))
+    }
+
+    @Test
+    fun normalStreamUrlsAreAccepted() {
+        assertTrue(OfflineDownloadRules.isUsableStreamUrl("https://vip.dytt-tvs.com/20261015/41334_b9a460fc/index.m3u8"))
+        assertTrue(OfflineDownloadRules.isUsableStreamUrl("https://cdn.example.com/s.m3u8?token=1&x=y"))
+        assertTrue(OfflineDownloadRules.isUsableStreamUrl("https://cdn.example.com:8443/v.mp4"))
+        assertTrue(OfflineDownloadRules.isUsableStreamUrl("http://192.168.1.5:8080/a.m3u8"))
+    }
+
+    @Test
+    fun episodeIndexOfFallsBackFromFieldToNames() {
+        val base = OfflineItem(id = "1", title = "把黑夜点燃", url = "https://cdn.example.com/v.m3u8")
+        assertEquals(5, OfflineDownloadRules.episodeIndexOf(base.copy(episodeNumber = 5)))
+        assertEquals(3, OfflineDownloadRules.episodeIndexOf(base.copy(episodeName = "第3集")))
+        assertEquals(7, OfflineDownloadRules.episodeIndexOf(base.copy(title = "某剧 第7集")))
+        assertEquals(0, OfflineDownloadRules.episodeIndexOf(base))
+    }
 }

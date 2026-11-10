@@ -68,6 +68,12 @@ object OfflineDownloadManager {
 
     private val removalJobs = mutableMapOf<String, Job>()
 
+    /** 已尝试自愈（回原页重新解析）的下载 id：每个进程每条只试一次，避免反复抓页。 */
+    private val healAttemptedIds = mutableSetOf<String>()
+
+    /** 存量巡检正在跑时不再重入：自愈会删记录并触发 refresh，refresh 里不能再扫一遍。 */
+    private var healScanning = false
+
     private var cache: SimpleCache? = null
     private var manager: DownloadManager? = null
     private var index: DefaultDownloadIndex? = null
@@ -119,10 +125,16 @@ object OfflineDownloadManager {
                 // 上次遗留的「等待网络/等待 WiFi」任务会一直停着。初始化完成后再重估一次。
                 applyNetworkGate()
                 refresh()
+                // 存量巡检：旧版本把坏地址落进库的下载，启动时就回原页重新解析，用户不用手动删。
+                scope.launch { healBrokenItems() }
             }
             override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
-                if (finalException != null) failureByDownloadId[download.request.id] = finalException
-                else failureByDownloadId.remove(download.request.id)
+                if (finalException != null) {
+                    failureByDownloadId[download.request.id] = finalException
+                    maybeHealExpiredLink(download, finalException)
+                } else {
+                    failureByDownloadId.remove(download.request.id)
+                }
                 refresh()
             }
             override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
@@ -167,7 +179,7 @@ object OfflineDownloadManager {
 
     /** 入队一个下载任务。重复任务复用、磁盘不足不开始、非法地址拒绝，结果以 [EnqueueResult] 表达。 */
     fun enqueue(context: Context, item: OfflineItem): EnqueueResult {
-        if (item.url.isBlank() || !item.url.startsWith("http")) return EnqueueResult.INVALID_URL
+        if (!OfflineDownloadRules.isUsableStreamUrl(item.url)) return EnqueueResult.INVALID_URL
         ensureInitialized(context)
         val id = OfflineDownloadRules.downloadIdFor(item.url)
         if (downloadIds().contains(id)) return EnqueueResult.DUPLICATE
@@ -230,6 +242,11 @@ object OfflineDownloadManager {
     fun retry(context: Context, id: String) {
         ensureInitialized(context)
         val item = store?.item(id) ?: return
+        // 坏地址重入队只会再失败一次：先回原页重新解析，解析不了才退回原逻辑。
+        if (!OfflineDownloadRules.isUsableStreamUrl(item.url)) {
+            healAttemptedIds.remove(id)
+            if (healItem(context, item)) return
+        }
         val dm = manager ?: return
         dm.removeDownload(id)
         val allowed = DownloadNetworkGate.isAllowed(NetworkStatusMonitor.currentKind(), prefs?.allowMobileData() ?: false)
@@ -237,6 +254,56 @@ object OfflineDownloadManager {
         dm.addDownload(buildRequest(item), stopReason)
         failureByDownloadId.remove(id)
         refresh()
+    }
+
+    /**
+     * 存量巡检：库里有地址形态已经坏掉（网页 JS 转义没还原、站点域名和 CDN 拼在一起）的记录，
+     * 带上详情页和集号的就地回原页重新解析。升级后打开应用就会自愈，不用手动删任务重下。
+     */
+    private fun healBrokenItems() {
+        if (healScanning) return
+        val localStore = store ?: return
+        val ctx = appContext ?: return
+        val broken = localStore.items().filter {
+            it.resolveDetailUrl.isBlank() && !OfflineDownloadRules.isUsableStreamUrl(it.url)
+        }
+        if (broken.isEmpty()) return
+        healScanning = true
+        try {
+            broken.forEach { healItem(ctx, it) }
+        } finally {
+            healScanning = false
+        }
+    }
+
+    /** 链接失效（403/404/410）也由本机回原页重取一次真实地址；网络、空间类失败不触发，避免无意义重试。 */
+    private fun maybeHealExpiredLink(download: Download, error: Throwable) {
+        if (download.state != Download.STATE_FAILED) return
+        if (OfflineDownloadRules.classifyFailure(error) != OfflineFailureReason.LINK_EXPIRED) return
+        val ctx = appContext ?: return
+        val item = store?.item(download.request.id) ?: return
+        healItem(ctx, item)
+    }
+
+    /**
+     * 用详情页 + 集号重新解析一条下载的真实地址：删掉旧任务，以「获取地址中」占位接手，
+     * 解析成功后自动重新入队；每条任务每个进程只试一次。
+     */
+    private fun healItem(context: Context, item: OfflineItem): Boolean {
+        if (item.detailUrl.isBlank()) return false
+        val index = OfflineDownloadRules.episodeIndexOf(item)
+        if (index <= 0) return false
+        if (!healAttemptedIds.add(item.id)) return false
+        val placeholder = SubscriptionPipeline.resolvingPlaceholder(
+            dramaTitle = item.title,
+            source = SubscriptionPipeline.sourceFor(item),
+            detailUrl = item.detailUrl.trim(),
+            index = index,
+            cover = item.cover
+        )
+        remove(context, item.id)
+        SubscriptionPipeline.reResolve(context, placeholder)
+        return true
     }
 
     fun remove(context: Context, id: String) {
