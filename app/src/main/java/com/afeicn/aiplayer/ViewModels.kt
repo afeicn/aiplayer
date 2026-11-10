@@ -1018,12 +1018,14 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
                 notice = "已探测到「${source.name}」的搜索入口（$from）$note"
             )
         } else {
-            AppContainer.sourceStore.save(source.copy(enabled = false))
+            // 新添加的探测失败存为停用可稍后重探；已存在的源重探失败只说明这次没连上，
+            // 不能因为一次网络抖动把用户开着的源关掉。
+            AppContainer.sourceStore.save(if (isNew) source.copy(enabled = false) else source)
             val reason = outcome?.error ?: SourceProber.NO_ENTRY
             val conclusion = if (isNew) {
                 "已添加「${source.name}」，但这次探测没通过：$reason 已存为未启用，可稍后点「重新探测」。"
             } else {
-                "这个源不可用：$reason"
+                "这次没探测通过：$reason（源设置保持不变）"
             }
             _state.value = _state.value.copy(
                 probing = null,

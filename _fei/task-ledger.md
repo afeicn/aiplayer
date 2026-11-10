@@ -133,9 +133,10 @@
 - 提出：2026-11-10
 - 环节：待定
 - 负责：用户决策
-- 状态：pending（blocked on 用户决策：重探失败是否保留原启用状态）
+- 状态：in-progress（用户 2026-11-10 拍板：一并改，重探失败保留原启用状态）
 - 范围：ViewModels.kt（saveProbed 失败分支 save(source.copy(enabled = false))）
 - 依据：查 T-0009 时发现：对已存在且启用的源点「重新探测」，一次网络抖动就会把源存成停用，用户看到的是「源被关掉了」而不是「这次探测失败」。
-- 方案要点：重探失败（isNew=false）保留原 enabled；新添加的仍存为停用
-- 验证：（未跑）
-- 未验证：（未列）
+- 方案要点：重探失败（isNew=false）保留原 enabled；新添加的仍存为停用；已有源的失败文案改成「这次没探测通过：…（源设置保持不变）」
+- 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 648 用例 0 失败、2 跳过；`:app:testDebugUnitTest` 实际执行）
+- 未验证：改动在 ViewModel 层（saveProbed 失败分支），无 JVM 单测覆盖；真机上「重探失败后源仍是启用」由用户装新版后自测
+- 状态更新：2026-11-10 done
