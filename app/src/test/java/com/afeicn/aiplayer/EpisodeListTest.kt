@@ -314,4 +314,69 @@ class EpisodeListTest {
         assertEquals("我不是大师[全集]", EpisodeListParser.dramaTitle("我不是大师[全集]\">我不是大师[全集] - 6v电影"))
         assertEquals("我不是大师[全集]", EpisodeListParser.dramaTitle("<font color='red'>我不是大师</font>[全集] | 6v电影"))
     }
+
+    // ==================== 推荐位里的「其它剧」不是集数 ====================
+
+    /** booksru「把黑夜点燃」真实结构：三条线路各 12 集，底部 4 条别剧推荐带「第N集完结」。 */
+    @Test
+    fun 详情页底部推荐位的其它剧链接不算集数() {
+        val html = buildString {
+            append("""<div class="eps mac-eps-panel">""")
+            for (i in 1..12) {
+                append("""<a class="" href="/play/810179235/6/$i.html" title="把黑夜点燃 第${i}集">第${i}集</a>""")
+            }
+            append("</div>")
+            listOf(30 to "师兄太稳健", 10 to "玫瑰战争粤语版", 42 to "我的前半生", 36 to "天行健", 47 to "兰香如故")
+                .forEach { (ep, name) ->
+                    append("""<a class="dc" href="/video/8102$ep.html"><div class="nm">$name</div><div class="mt">第${ep}集完结</div></a>""")
+                }
+        }
+        val episodes = EpisodeListParser.extract(html, "https://www.booksru.net/video/810179235.html")
+        assertEquals((1..12).toList(), episodes.map { it.index })
+        assertTrue(episodes.all { it.url.contains("/play/810179235/") })
+    }
+
+    /** 集地址与详情页同形的站点：候选全是同模板，不能因为过滤把整页清空。 */
+    @Test
+    fun 整页候选都是同模板链接时原样保留() {
+        val html = (2..4).joinToString("") { """<a href="/video/$it.html">第${it}集</a>""" }
+        val episodes = EpisodeListParser.extract(html, "https://x.example.com/video/1.html")
+        assertEquals(listOf(2, 3, 4), episodes.map { it.index })
+    }
+
+    /** 不同模板的链接不足 3 条时，同模板链接也可能是集，宁可多留。 */
+    @Test
+    fun 不同模板链接不足三条时不丢同模板链接() {
+        val html = """<a href="/play/9-1.html">第1集</a><a href="/video/2.html">第30集</a><a href="/video/3.html">第36集</a>"""
+        val episodes = EpisodeListParser.extract(html, "https://x.example.com/video/1.html")
+        assertEquals(listOf(1, 30, 36), episodes.map { it.index })
+    }
+
+    @Test
+    fun 同模板判定只认同host同形状且数字不同的地址() {
+        assertTrue(
+            EpisodeListParser.isSamePageTemplate(
+                "https://www.booksru.net/video/810179235.html",
+                "https://www.booksru.net/video/810270336.html"
+            )
+        )
+        assertFalse(
+            EpisodeListParser.isSamePageTemplate(
+                "https://www.booksru.net/video/810179235.html",
+                "https://www.booksru.net/play/810179235/6/1.html"
+            )
+        )
+        assertFalse(
+            EpisodeListParser.isSamePageTemplate(
+                "https://www.booksru.net/video/810179235.html",
+                "https://www.booksru.net/video/810179235.html"
+            )
+        )
+        assertFalse(
+            EpisodeListParser.isSamePageTemplate(
+                "https://a.test/video/1.html",
+                "https://b.test/video/2.html"
+            )
+        )
+    }
 }

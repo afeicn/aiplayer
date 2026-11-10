@@ -140,3 +140,16 @@
 - 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 648 用例 0 失败、2 跳过；`:app:testDebugUnitTest` 实际执行）
 - 未验证：改动在 ViewModel 层（saveProbed 失败分支），无 JVM 单测覆盖；真机上「重探失败后源仍是启用」由用户装新版后自测
 - 状态更新：2026-11-10 done
+
+### T-0011 · 详情页底部推荐位被当成集数，booksru「把黑夜点燃」12 集显示成 16 集
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：in-progress
+- 范围：EpisodeList.kt（EpisodeListParser 通用兜底新增「同页面模板链接」过滤）；测试 EpisodeListTest.kt
+- 依据：用户原话「https://www.booksru.net/video/810179235.html 把黑夜点燃 是12集 但是选集下载的时候显示16集」。2026-11-10 抓该页 HTML 实测：正片是三条线路各 12 集（`/play/810179235/{6,2,10}/1..12.html`，按集号去重后 12 条）；页面底部推荐位有 4 条别剧链接（`/video/810270336.html`「师兄太稳健 第30集完结」、`/video/81025307.html`「我的前半生 第42集完结」、`/video/8107486.html`「天行健 第36集完结」、`/video/810178755.html`「兰香如故 第47集完结」）。这些链接与当前详情页同模板（同 host、同路径形状、只是 id 数字不同），通用兜底只按「文字含第N集」收录，于是 12 + 4 = 16。
+- 方案要点：通用兜底候选里，把「href 与当前页同模板（host、path、query 形状一致，仅数字不同）」的链接视为别的剧的详情页丢弃；但只有当剩余的不同模板链接不少于 MIN_EPISODES_FOR_LIST(3) 条时才丢——整页链接都是同模板时（集地址与详情页同形）原样保留，宁可多不可少
+- 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 652 用例 0 失败、2 跳过；EpisodeListTest 26/26，新增 4 例：booksru 12+4 结构解析出 12 集、整页同模板不清空、不同模板不足 3 条不丢、同模板判定四种边界）。另用 Python 按同样规则跑真实页面 fc.html：候选 44 条（8 条推荐同模板）→ 过滤后 36 条按集号去重得 1..12，修复前则多出 30/36/42/47 共 16 条
+- 未验证：真实页面验证用 Python 复刻了 Kotlin 规则，不是 App 内实测；用户装新版后在 booksru 该详情页打开「选集下载」是否显示 12 集由用户自测
+- 状态更新：2026-11-10 done

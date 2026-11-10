@@ -89,6 +89,8 @@ object EpisodeListParser {
     private val EP_PREFIX = Regex("""(?i)(?:^|[^A-Za-z])[Ee][Pp]?\s*0*([0-9]+)""")
     /** 文字尾部纯数字（如「粤语01」「1」）。 */
     private val TRAILING_DIGITS = Regex("""0*([0-9]+)$""")
+    /** 路径/查询形状比对用：连续数字统一换成占位符。 */
+    private val DIGITS_RUN = Regex("""[0-9]+""")
 
     private val STATIC_EXTS = setOf(
         "css", "js", "mjs", "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "avif",
@@ -153,8 +155,8 @@ object EpisodeListParser {
         }.toList()
 
     /** 通用兜底：同域名 `<a>`，且要么有强集名信号（第N集/EP/纯数字），要么 href 带集序号（pathidN / -N.html）。 */
-    private fun extractGeneric(html: String, pageUrl: String): List<RawEpisode> =
-        A_TAG.findAll(html).mapNotNull { m ->
+    private fun extractGeneric(html: String, pageUrl: String): List<RawEpisode> {
+        val candidates = A_TAG.findAll(html).mapNotNull { m ->
             val href = hrefOf(m.groupValues[1])
             if (href.isEmpty() || href.startsWith("javascript:", true) || href.startsWith("about:", true)) {
                 return@mapNotNull null
@@ -168,6 +170,31 @@ object EpisodeListParser {
             if (index == null) return@mapNotNull null
             RawEpisode(name, abs, index)
         }.toList()
+        return dropOtherTitles(candidates, pageUrl)
+    }
+
+    /**
+     * 详情页底部「相关推荐」指向别的剧，卡片文字同样带「第30集完结」，会被兜底当成集数。
+     * 这类链接与当前页同模板（同 host、同路径形状，只有 id 数字不同）。只有页面上确实有一批
+     * 不同模板的链接时才丢——集地址与详情页同形的站点（候选全是同模板）保持原样，宁可多不可少。
+     */
+    private fun dropOtherTitles(candidates: List<RawEpisode>, pageUrl: String): List<RawEpisode> {
+        val (sameTemplate, others) = candidates.partition { isSamePageTemplate(pageUrl, it.url) }
+        return if (sameTemplate.isEmpty() || others.size < MIN_EPISODES_FOR_LIST) candidates else others
+    }
+
+    /** 两个地址是否同一页面模板：host、path、query 的形状一致（数字段当占位符），只有数字不同。 */
+    fun isSamePageTemplate(pageUrl: String, url: String): Boolean {
+        if (pageUrl.isBlank() || url.isBlank()) return false
+        val page = runCatching { URL(pageUrl) }.getOrNull() ?: return false
+        val target = runCatching { URL(url) }.getOrNull() ?: return false
+        if (!page.host.equals(target.host, ignoreCase = true)) return false
+        if (page.path == target.path && page.query.orEmpty() == target.query.orEmpty()) return false
+        return templateOf(page.path) == templateOf(target.path) &&
+            templateOf(page.query.orEmpty()) == templateOf(target.query.orEmpty())
+    }
+
+    private fun templateOf(value: String): String = value.replace(DIGITS_RUN, "#")
 
     /** 从一个 HTML 片段里抽取「像剧集链接」的 `<a>`。 */
     private fun linksIn(html: String, pageUrl: String, requireSameDomain: Boolean): List<RawEpisode> =
