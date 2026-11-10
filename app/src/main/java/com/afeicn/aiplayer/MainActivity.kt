@@ -628,16 +628,23 @@ private fun PlayerApp(activity: MainActivity) {
                         scope.launch { snackbar.showSnackbar("《${vod.name}》「$sourceName」：$notice") }
                     }
                 },
+                onNeedPoster = { searchVm.ensurePoster(it) },
                 onSources = { page = Page.SOURCES }
             )
             Page.DETAIL -> when (val target = detailTarget) {
-                is DetailTarget.Online -> DetailScreen(
-                    vod = target.vod,
-                    onBack = ::goBack,
-                    // 立即播放不再直接起播第一条线路，而是展开选集列表：点一集播一集，有记录则先续播。
-                    onPlay = { openSheet(SheetTarget.Online(target.vod), EpisodeSheetMode.PLAY) },
-                    onSelectEpisodes = { openSheet(SheetTarget.Online(target.vod), EpisodeSheetMode.DOWNLOAD) }
-                )
+                is DetailTarget.Online -> {
+                    // 海报是异步贴的：详情页按名字回查列表里最新的那一份，图后到也能跟上
+                    val vod = searchState.results.firstOrNull { it.name == target.vod.name }
+                        ?: searchState.recommendations.firstOrNull { it.name == target.vod.name }
+                        ?: target.vod
+                    DetailScreen(
+                        vod = vod,
+                        onBack = ::goBack,
+                        // 立即播放不再直接起播第一条线路，而是展开选集列表：点一集播一集，有记录则先续播。
+                        onPlay = { openSheet(SheetTarget.Online(vod), EpisodeSheetMode.PLAY) },
+                        onSelectEpisodes = { openSheet(SheetTarget.Online(vod), EpisodeSheetMode.DOWNLOAD) }
+                    )
+                }
                 is DetailTarget.Offline -> {
                     // 进离线详情页就联网抓全剧集（复用选集面板那条取数链），
                     // 让「未下载也能点着在线播」的网格直接可用；抓不到退回只显示已下载。
@@ -710,6 +717,10 @@ private fun PlayerApp(activity: MainActivity) {
                 onSetAllowMobileData = { downloadsVm.setAllowMobileData(it) },
                 tidyNaming = tidyNaming,
                 onSetTidyNaming = { downloadsVm.setTidyNaming(it) },
+                onSetPosterLookup = { sourcesVm.setPosterLookup(it) },
+                onAddPosterSource = { sourcesVm.addPosterSource(it) },
+                onRemovePosterSource = { sourcesVm.removePosterSource(it) },
+                onSetPosterSourceEnabled = { id, on -> sourcesVm.setPosterSourceEnabled(id, on) },
                 onBack = ::goBack,
                 onAdd = { showAddSource = true },
                 onToggle = { id, enabled -> sourcesVm.setEnabled(id, enabled) },

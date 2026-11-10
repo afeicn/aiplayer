@@ -21,6 +21,11 @@ object AppContainer {
     val aiSettings: AiSettingsStore by lazy { AiSettingsStore(appContext) }
     /** 源健康状况（域名 → 封锁 / Cloudflare 挑战失败冷却），搜索时据此跳过。 */
     val sourceStatusStore: SourceStatusStore by lazy { SourceStatusStore(appContext) }
+    /** 海报元数据源（地址列表 + 总开关 + 落库缓存）：搜索结果的海报统一向它要。 */
+    val posterSources: PosterSourceStore by lazy { PosterSourceStore(appContext) }
+    val posterMetadata: PosterMetadataRepository by lazy {
+        PosterMetadataRepository(posterSources, PosterCacheStore(appContext))
+    }
     /** 全进程共用的 Cloudflare 预热门禁：失败后 30 分钟内不再启 WebView。 */
     val cloudflareWarmer: CloudflareWarmup by lazy {
         GuardedCloudflareWarmer(CloudflareWarmer(appContext), sourceStatusStore)

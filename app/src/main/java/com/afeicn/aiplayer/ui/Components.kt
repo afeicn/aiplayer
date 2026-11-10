@@ -410,8 +410,12 @@ fun MiniSeriesCard(title: String, cover: String, subtitle: String, onClick: () -
 fun VodRow(
     vod: AggregatedVod,
     onClick: () -> Unit,
-    onDownloadFrom: ((SourceHit) -> Unit)? = null
+    onDownloadFrom: ((SourceHit) -> Unit)? = null,
+    onNeedPoster: (AggregatedVod) -> Unit = {}
 ) {
+    // 滚到这一张才去要海报：一次搜索几十上百条，一次性全排队打元数据站没必要。
+    // 键只用片名，海报贴回来那次重组不再重复触发。
+    LaunchedEffect(vod.name) { if (vod.pic.isBlank()) onNeedPoster(vod) }
     val palette = MaterialTheme.colorScheme
     val posterWidth = 84.dp
     val posterHeight = 120.dp

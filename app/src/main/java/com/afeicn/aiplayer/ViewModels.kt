@@ -62,6 +62,41 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
 
     private var recommendJob: Job? = null
 
+    /**
+     * 卡片滚进视野才补这一部的海报：一次搜索动辄几十上百条，一次全打元数据站没必要，
+     * 用户真正看到的就是滚到的那些。并发闸、单次 5s 超时、同名去重与缓存都在
+     * [PosterMetadataRepository] 里，重复调用不会变成重复请求。
+     *
+     * 元数据源命中就直接替换原站图（订阅源的列表页基本不给图，实测一整屏全是占位块）；
+     * 没命中保持原站图，两处都没有由 `CoverImage` 画占位图。贴回按片名而不是下标——
+     * 免得补图期间用户又搜了一次，把图贴到新的结果列表上。
+     */
+    fun ensurePoster(vod: AggregatedVod) {
+        val name = vod.name.trim()
+        if (name.isEmpty() || vod.pic.isNotBlank()) return
+        val meta = AppContainer.posterMetadata
+        val cached = meta.cachedPic(name, vod.year)
+        if (cached.isNotBlank()) {
+            applyPoster(name, cached)
+            return
+        }
+        if (!meta.enabled()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val pic = meta.poster(name, vod.year)
+            if (pic.isNotBlank()) applyPoster(name, pic)
+        }
+    }
+
+    /** 海报后到时按名字替换结果与推荐两份列表里的那张卡；卡已被新结果顶掉就不动。 */
+    private fun applyPoster(name: String, pic: String) {
+        val current = _state.value
+        if (current.results.none { it.name == name } && current.recommendations.none { it.name == name }) return
+        _state.value = current.copy(
+            results = current.results.map { if (it.name == name) it.copy(pic = pic) else it },
+            recommendations = current.recommendations.map { if (it.name == name) it.copy(pic = pic) else it }
+        )
+    }
+
     fun search(rawKeyword: String) {
         val keyword = SearchHistoryRules.sanitize(rawKeyword) ?: return
         val history = AppContainer.searchHistory.record(keyword)
@@ -624,19 +659,29 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 老下载记录的海报自愈：cover 为空但存了详情页地址的，后台抓海报回填（每次启动最多 5 部）。 */
+    /**
+     * 缺海报的下载记录自愈：先问海报元数据源（缓存里有就零网络，没有最多 5 秒），
+     * 元数据那边认不出才回退抓详情页的原站图。每次启动最多 5 部。
+     *
+     * 只有「有详情页地址」或「元数据源开着」的条目才值得试，两头都没有的跳过，
+     * 免得每次启动都空跑一轮。
+     */
     private fun backfillMissingCovers() {
         viewModelScope.launch {
+            val metadataOn = AppContainer.posterMetadata.enabled()
             val targets = _state.value.series
-                .filter { it.cover.isBlank() && (it.sourceItem?.detailUrl?.isNotBlank() == true) }
+                .filter { it.cover.isBlank() && (it.sourceItem?.detailUrl?.isNotBlank() == true || metadataOn) }
                 .take(5)
             for (series in targets) {
                 val detailUrl = series.sourceItem?.detailUrl?.trim().orEmpty()
-                // 带来源请求头里的 Referer：不少站点无 Referer 直接 403，自愈永远抓不到。
-                val referer = series.sourceItem?.headers?.get("Referer")?.takeIf { it.isNotBlank() }
-                val poster = runCatching {
-                    withContext(Dispatchers.IO) { SubscriptionPipeline.fetchPoster(detailUrl, referer) }
-                }.getOrNull().orEmpty()
+                var poster = AppContainer.posterMetadata.poster(series.title, series.sourceItem?.year.orEmpty())
+                if (poster.isBlank() && detailUrl.isNotBlank()) {
+                    // 带来源请求头里的 Referer：不少站点无 Referer 直接 403，自愈永远抓不到。
+                    val referer = series.sourceItem?.headers?.get("Referer")?.takeIf { it.isNotBlank() }
+                    poster = runCatching {
+                        withContext(Dispatchers.IO) { SubscriptionPipeline.fetchPoster(detailUrl, referer) }
+                    }.getOrNull().orEmpty()
+                }
                 if (poster.isNotBlank()) {
                     withContext(Dispatchers.IO) {
                         OfflineDownloadManager.backfillCover(AppContainer.appContext, series.title, poster)
@@ -868,7 +913,10 @@ data class SourcesUiState(
     /** 管理模式（长按源行进入）：显示勾选框，隐藏开关与恢复/重探按钮。 */
     val managing: Boolean = false,
     /** 管理模式下的勾选集合。 */
-    val selection: SourceSelection = SourceSelection()
+    val selection: SourceSelection = SourceSelection(),
+    /** 统一海报源：总开关（默认开）与地址列表，设置页那张卡片用。 */
+    val posterLookup: Boolean = true,
+    val posterSources: List<PosterMetadataSource> = emptyList()
 )
 
 class SourcesViewModel(app: Application) : AndroidViewModel(app) {
@@ -927,8 +975,33 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
                         else -> "未检测"
                     }
                 )
-            }
+            },
+            posterLookup = AppContainer.posterSources.enabled(),
+            posterSources = AppContainer.posterSources.sources()
         )
+    }
+
+    /** 统一海报源开关：关掉就完全沿用原站图，已缓存的海报照用。 */
+    fun setPosterLookup(enabled: Boolean) {
+        AppContainer.posterSources.setEnabled(enabled)
+        refresh()
+    }
+
+    /** 加一个海报元数据地址（填域名或整条接口地址都行）；地址不合法返回 false。 */
+    fun addPosterSource(base: String): Boolean {
+        val added = AppContainer.posterSources.add(base)
+        if (added) refresh()
+        return added
+    }
+
+    fun removePosterSource(id: String) {
+        AppContainer.posterSources.remove(id)
+        refresh()
+    }
+
+    fun setPosterSourceEnabled(id: String, enabled: Boolean) {
+        AppContainer.posterSources.setSourceEnabled(id, enabled)
+        refresh()
     }
 
     /**

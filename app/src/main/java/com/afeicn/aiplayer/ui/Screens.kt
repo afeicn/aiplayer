@@ -231,6 +231,8 @@ fun DiscoverScreen(
     onOpenResult: (AggregatedVod) -> Unit,
     // 卡片上的来源圆点：按点中的那个源直接下载（推荐位不走这条，卡片不画圆点）
     onDownloadResult: (AggregatedVod, SourceHit) -> Unit,
+    // 卡片滚进视野时索要海报（海报异步贴上来，没命中就留占位图）
+    onNeedPoster: (AggregatedVod) -> Unit = {},
     onSources: () -> Unit
 ) {
     val focus = LocalFocusManager.current
@@ -381,7 +383,7 @@ fun DiscoverScreen(
                     }
                 } else {
                     recommendationItems(state, emptyHint = "订阅源这次没返回推荐，直接搜一个关键词试试",
-                        onOpenResult = onOpenResult)
+                        onOpenResult = onOpenResult, onNeedPoster = onNeedPoster)
                 }
                 item { Spacer(Modifier.height(6.dp)) }
             } else {
@@ -443,7 +445,8 @@ fun DiscoverScreen(
                         }
                     }
                     // 没搜到不等于没内容：下面照样给推荐，用户不至于撞墙退出。
-                    recommendationItems(state, emptyHint = null, onOpenResult = onOpenResult)
+                    recommendationItems(state, emptyHint = null, onOpenResult = onOpenResult,
+                        onNeedPoster = onNeedPoster)
                 }
                 items(state.results) { vod ->
                     // 不往搜索框写全名：「三体[第一季全]」这类带标记全名在源上常搜不到，
@@ -451,7 +454,8 @@ fun DiscoverScreen(
                     VodRow(
                         vod,
                         onClick = { onOpenResult(vod) },
-                        onDownloadFrom = { hit -> onDownloadResult(vod, hit) }
+                        onDownloadFrom = { hit -> onDownloadResult(vod, hit) },
+                        onNeedPoster = { onNeedPoster(vod) }
                     )
                 }
             }
@@ -467,7 +471,8 @@ fun DiscoverScreen(
 private fun LazyListScope.recommendationItems(
     state: SearchUiState,
     emptyHint: String?,
-    onOpenResult: (AggregatedVod) -> Unit
+    onOpenResult: (AggregatedVod) -> Unit,
+    onNeedPoster: (AggregatedVod) -> Unit = {}
 ) {
     if (state.noEnabledSources) return
     val nothingToShow = state.recommendations.isEmpty() && !state.recommendationsLoading
@@ -484,7 +489,7 @@ private fun LazyListScope.recommendationItems(
         }
     }
     items(state.recommendations) { vod ->
-        VodRow(vod, onClick = { onOpenResult(vod) })
+        VodRow(vod, onClick = { onOpenResult(vod) }, onNeedPoster = { onNeedPoster(vod) })
     }
     val hint = emptyHint
     if (nothingToShow && hint != null) {
@@ -1323,6 +1328,10 @@ fun SourcesScreen(
     onSetAllowMobileData: (Boolean) -> Unit,
     tidyNaming: Boolean,
     onSetTidyNaming: (Boolean) -> Unit,
+    onSetPosterLookup: (Boolean) -> Unit,
+    onAddPosterSource: (String) -> Boolean,
+    onRemovePosterSource: (String) -> Unit,
+    onSetPosterSourceEnabled: (String, Boolean) -> Unit,
     onBack: () -> Unit,
     onAdd: () -> Unit,
     onToggle: (String, Boolean) -> Unit,
@@ -1488,6 +1497,12 @@ fun SourcesScreen(
                                     modifier = Modifier.height(28.dp))
                             }
                         }
+                        PosterSourceCard(
+                            state.posterLookup, state.posterSources,
+                            onSetEnabled = onSetPosterLookup, onAdd = onAddPosterSource,
+                            onRemove = onRemovePosterSource, onSetSourceEnabled = onSetPosterSourceEnabled,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         AiSettingsCard(state.ai, onSaveAi, listState)
                         MiuiFocusDebugCard()
                     }
@@ -1696,6 +1711,100 @@ private fun MiuiFocusDebugCard() {
                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
             ) {
                 Text("发送测试超级岛", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/**
+ * 统一海报源卡片：开关 + 地址列表（可停用、删除、再加一个）。
+ *
+ * 剧集海报统一向这些 MacCMS 类接口按剧名查（列表页稳定返回 `vod_pic`），
+ * 认不出才退回原站图，两头都没有画占位图。关掉开关就是原来的行为：只用原站图。
+ */
+@Composable
+private fun PosterSourceCard(
+    enabled: Boolean,
+    sources: List<PosterMetadataSource>,
+    onSetEnabled: (Boolean) -> Unit,
+    onAdd: (String) -> Boolean,
+    onRemove: (String) -> Unit,
+    onSetSourceEnabled: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = MaterialTheme.colorScheme
+    var draft by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf<String?>(null) }
+    Surface(color = palette.surface, shape = cardShape, tonalElevation = 2.dp, modifier = modifier) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(color = palette.primaryContainer, shape = CircleShape) {
+                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Image, null, tint = palette.primary, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("统一海报源", fontWeight = FontWeight.SemiBold)
+                    Text("海报按剧名从这里查 · 查不到再用原站图，匹配上的结果会长期缓存",
+                        fontSize = 11.sp, color = palette.onSurfaceVariant)
+                }
+                Switch(checked = enabled, onCheckedChange = onSetEnabled, modifier = Modifier.height(28.dp))
+            }
+            if (enabled) {
+                Surface(color = palette.surfaceVariant.copy(alpha = .45f),
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
+                        if (sources.isEmpty()) {
+                            Text("没有可用的地址，海报只用原站图",
+                                fontSize = 12.sp, color = palette.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 10.dp))
+                        }
+                        sources.forEachIndexed { index, source ->
+                            if (index > 0) HorizontalDivider(color = palette.outlineVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(source.name, fontSize = 13.sp)
+                                    Text(if (source.enabled) "已启用" else "已停用",
+                                        fontSize = 11.sp, color = palette.onSurfaceVariant)
+                                }
+                                Switch(checked = source.enabled,
+                                    onCheckedChange = { onSetSourceEnabled(source.id, it) },
+                                    modifier = Modifier.height(24.dp))
+                                IconButton(onClick = { onRemove(source.id) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.DeleteOutline, "删除海报源 ${source.name}",
+                                        modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = draft,
+                                onValueChange = { draft = it; notice = null },
+                                singleLine = true,
+                                label = { Text("再加一个地址") },
+                                placeholder = { Text("https://…") },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = {
+                                if (draft.isBlank()) {
+                                    notice = "先填地址"
+                                } else if (!onAdd(draft.trim())) {
+                                    notice = "这个地址不能用，要以 http:// 或 https:// 开头"
+                                } else {
+                                    draft = ""; notice = null
+                                }
+                            }) { Text("添加") }
+                        }
+                    }
+                }
+                notice?.let {
+                    Text(it, fontSize = 11.sp, color = palette.error)
+                }
             }
         }
     }

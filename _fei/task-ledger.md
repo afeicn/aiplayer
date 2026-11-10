@@ -278,3 +278,32 @@
 - 未验证：真机上「下载完成 → 4s 攒批 → 改名 → snackbar 撤销 → 离线播放仍能命中缓存」这条整链没跑完——模拟器上没有任何离线记录，跑通要先从订阅源真下一集（Cloudflare + 给源站压任务），按约定装机与真实下载由用户自测。规则层与台账层是 JVM 直测，`OfflineDownloadManager` 的编排（object + Context）没有单测，与工程里该类既有的测试口径一致。模型那一路只测了解析与「Key 空不发请求」，没真联网。
 - 备注：`EpisodeRename.oldFileName` 里的「改前文件名」是按记录**现在的名字**同一套规则拼出来的展示串（缓存里从来没有那个文件），只为对照可读；真正参与匹配的是 `title` / `aliases`。存量补整理一次的上限 300 条，超出的老条目要靠新的完成事件或后续版本再整。
 - 状态更新：2026-11-10 done（705 单测 0 失败；7 条改前/改后对照 + 设置开关与下载行两张实测截图）
+
+### T-0019 · 海报统一向元数据源要（原站图降成兜底），卡片滚到哪儿补到哪儿
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码 + 模拟器真实搜索截图 + `run-as` 读 prefs 取证）
+- 状态：done
+- 范围：PosterMetadata.kt（新增，纯 JVM：地址规范化与查询 URL 拼法、缓存键 / TTL / 容量、匹配规则、条目 JSON 编解码）、PosterMetadataRepository.kt（新增，`StringPreferences` + `PosterSourceStore` + `PosterCacheStore` + `PosterTextFetcher` + `PosterMetadataRepository` 编排层）、EpisodeTitleRules.kt（新增 `seriesKey` / `seriesSeason` 两个对外口；`PROGRESS_TOKEN` 补裸集号 `第N集`、`QUALITY_TOKEN` 补 `正片 / 国语版 / 中字`、`GENRE_TOKEN` 补 `国产剧 / 国产动漫 / 欧美剧 / 内地剧 …`）、AppContainer.kt（`posterSources` / `posterMetadata`）、ViewModels.kt（`SearchViewModel.ensurePoster` + `applyPoster`；`HomeViewModel.backfillMissingCovers` 改成元数据优先、原站详情页抓图兜底；`SourcesUiState` 加 `posterLookup` / `posterSources` 与四个动作）、ui/Components.kt（`VodRow` 加 `onNeedPoster`）、ui/Screens.kt（`DiscoverScreen` 与 `recommendationItems` 接线；`SourcesScreen` 新增 `PosterSourceCard`）、MainActivity.kt（`onNeedPoster` 接线；在线详情页按片名回查列表里最新那份卡）、ui/ScreenPreviews.kt + app/src/debug/.../PreviewGalleryActivity.kt（预览参数）；测试新增 PosterMetadataTest.kt 19 例、PosterMetadataLookupTest.kt 11 例
+- 依据：用户原话「那如果是这样的话，所有的剧集都不从原来的站点取海报了，都从你这个海报会员取，你觉得行吗」。结论：可行，按这个改——订阅源的列表页基本不给图（booksru 实测 78 条结果一屏全是占位块），统一向元数据源要反而一致
+- 取图优先级（就是实现顺序）：① 元数据源命中 → 直接替换 `AggregatedVod.pic`，不管原站有没有图；② 没命中 / 超时 / 源挂了 → 不动 `pic`，原站给过图就仍是原站图（回退不是额外一条路径，而是「不 patch」）；③ 两处都没有 → `CoverImage` 画占位图；④ 匹配成功过一次就把「剧名+年份 → 海报 URL」落库，之后读缓存不再联网
+- 方案要点：
+  ①元数据源是**新类型**，跟播放订阅源分开存（prefs `poster_sources`）：`PosterMetadataSource(id, name, base, enabled)`，默认一条 `https://cj.lziapi.com`；填域名（`https://a.com`）和直接把接口地址粘进来（`…/api.php/provide/vod/?ac=detail&wd=x`）都能用（`normalizeBase` 去查询串与尾斜杠，`searchUrl` 认出已有 `provide/vod` 就不叠第二层）；同一个站按域名去重；用户删空后不再自动种回默认。设置页「更多设置」里新增卡片：总开关 + 地址列表（逐条停用 / 删除）+ 添加框，非 http(s) 的地址不收并给一句提示。
+  ②关键词必须先剥干净：卡片上的标题是 `1.0 15集全 三体 国产动漫` 这种源站脏名，原样发过去一条也搜不到。`EpisodeTitleRules.seriesKey` 剥别名段 / 季号 / 画质 / 集数 / 类型词，`PosterMatchRules.trunk` 再剥结尾拼的年份，最后取**第一个空格段**当关键词。三处坑都是模拟器上实测出来的：`1.0 正片 …（国语版）` 的关键词曾是 `正片`、`4.0 第24集完结 …` 的曾是 `第24集`、`1.0 第21集 …` 的曾是 `第21集`，为此给 `PROGRESS_TOKEN` 补了裸集号 `第\s*\d{1,4}\s*[集话期]`、给 `QUALITY_TOKEN` 补了 `正片 / 国语版 / 中字`、给 `GENRE_TOKEN` 补了 `国产剧 / 国产动漫 / 欧美剧 / 内地剧`（这几条同时也让 T-0018 的文件名更干净，改名那 15 条单测一条没坏）。
+  ③匹配保守（这类接口 `wd=` 是模糊匹配，实测「我不是大师」返回 2000 条、前三条里两条毫不相干）：候选与查询都归一到主干后**只允许两种相等**——完全相等，或只差「空格后面的标签段」（`三体 国产` ↔ `三体`；`暗刃觉醒` 与 `暗刃` 没有空格边界，仍算两部片）；标签段最多两段、每段 ≤8 字，段里带 `重制 / 剧场版 / 番外 / 导演剪辑` 这类版本标记就不算标签（`凡人修仙传 重制版` 不贴 `凡人修仙传` 的图）；`电影解说 / 预告 / 花絮 / 盛典` 等 25 个词直接排除；年份差 >1 不采用，且**年份字段为空时用名字里拼的那年**（`斗罗大陆2021` vs 元数据站 2018 动画版差 3 年 → 不贴，这条是模拟器截图里抓出来的真错贴）；候选没 `vod_pic` 不选；查询带季号而候选是另一季不选。认不准就返回 null，退回原站图 / 占位图。
+  ④缓存分两层：内存 access-order LRU 200 条 + prefs `poster_cache` 落库 200 条（超出按 `savedAt` 淘汰最旧）。命中条目 TTL 90 天，未命中（含 HTTP 异常）只当 1 小时冷却，期内不再为同一个名字打网络，过期允许再认一次（源站可能补了条目）。键是 `归一化剧名|四位年份`，读的时候按「同年 → 差一年内 → 无年份」依次退让；退让到无年份那条时还要核对它命中的年份（`yearFits`），否则同名片不同年会互贴。
+  ⑤打站控制：单次硬超时 5s（`withTimeoutOrNull` + connect/read 5s）、`Semaphore(2)` 限同时_in flight_、同一部剧的并发查询用 `CompletableDeferred` 合并成一次、多个源串行试（第一个匹配上就停）。**没动搜索主流程**：`CrossSourceSearch` 的 `coroutineScope/async/awaitAll` 与 transport 的 10s 超时一个字节没改，补图只在 ViewModel 层 aggregate 之后按片名贴回。
+  ⑥按需补图（不是整页排队）：`VodRow` 里 `LaunchedEffect(vod.name)` 在卡片组成时、且 `pic` 为空才调 `searchVm.ensurePoster`，所以滚到哪儿补到哪儿；结果列表与「为你推荐」两份列表都接了，`applyPoster` 按片名同时替换两份。这样 78 条结果不会一次全打元数据站，也就不用再设「前 24 条」这种上限（先前那版设了，实测把 `BATCH_LIMIT` 删掉更贴合真实使用）。在线详情页拿的是点卡片时的快照，海报后到就看不到 → 详情页渲染时按片名回查列表里最新那份，图跟上。
+  ⑦`vod_play_url` 只存不用：命中时把首条线路前 3 行按 `名字$URL` 存进 `playUrls`（截断 512 字符，实测整串 5KB+）、线路名列表存进 `playFrom`、最大集数存进 `episodeCount`。接线路是下一版的事，本次只作为对照与备用信息。
+  ⑧下载记录自愈同步改口径：`HomeViewModel.backfillMissingCovers` 先问元数据源（`poster()`），拿不到且有 `detailUrl` 才回退原来的 `SubscriptionPipeline.fetchPoster(detailUrl, referer)`；下载入队时的封面直接来自已补好的卡片，因此下载列表与搜索结果一致。
+- 验证：2026-11-10 `./gradlew :app:assembleDebug :app:testDebugUnitTest --rerun-tasks` 退出码 0（全量 735 用例 0 失败、2 跳过；新增 `PosterMetadataTest` 19 例：多季按季号选、解说 / 预告不匹配、无空格边界的包含一律拒绝、年份差 >1 不采用、名字里拼的年份参与判定、版本变体标记不互贴、`三体 国产` 这类空格标签段算同一部而过长那段不算、无图候选不选、年份更近优先于原样同名、域名与整条接口地址都能拼 URL、非 http 不收、退让键序、`yearGap`、TTL 边界、200 条淘汰最旧、编解码往返与坏数据；`PosterMetadataLookupTest` 11 例：命中长期复用 / 年份退让 / 差两年重查、只读缓存不联网、5 路并发只发一次、miss 冷却与过期再试、总开关与地址停用都不发请求、HTTP 异常只当没海报、脏标题的关键词只用剧名主干（`正片` / `第39集完结` / `第24集` / 括号注解都不进关键词）、备用线路只存前 3 行且 ≤512 字符、退让到无年份缓存也核对命中那年、源列表增删停用与删空不种回）。
+  - 模拟器 compat_api33（1080×2400，density 420）真实搜索取证（唯一订阅源 booksru.net，过 Cloudflare 约 17-25 秒）：
+  - `poster_search_douluo.png`（搜「斗罗大陆」，78 条）：`1.0 已完结 斗罗大陆电视剧 国产剧` 与 `1.0 第40集完结 斗罗大陆 国产剧` 都贴上了真海报（后一条正是裸集号那条）；`0.0 已完结 斗罗大陆9528` 与标题只有 `2` 的条目保持占位图；`2.0 已完结 斗罗大陆2021 国产剧` 修年份判定后**不再**被贴 2018 动画版的图。
+  - `poster_search_douluo_deep.png`（同一趟往下滚三屏）：滚进视野才补图生效——`4.0 HD 斗罗大陆 动画片`、`5.0 已完结 动态漫画·斗罗大陆4终极斗罗 国产动漫` 有海报，元数据站没有的 `斗罗大陆4终极斗罗` 两个版本与 `5` 仍是占位图。prefs 里对应 9 条：3 命中 / 6 未命中，命中的 `斗罗大陆肖战版|` 记着 `matched_year 2021`、`play_from liangzi,lzm3u8`、`episodeCount 40`、`playUrls` 206 字符。
+  - `poster_search_santi.png` + `poster_search_santi_deep.png`（搜「三体」）：`1.0 15集全 三体 国产动漫`、`1.0 正片 碟中谍6：全面瓦解（国语版） 动作片`、`5.0 第39集完结 熟年 国产剧`、`6.0 完结 成为伊丽莎白 欧美剧`、`6.0 全集完结 我老婆是帮派女神` 都出真海报；`6.0 HD 碟中谍6【影视解说】 影视解说` 按解说条目拒贴、`10.0 已完结 它在掌心呼啸而过 短剧`（元数据站没有）保持占位图。
+  - `poster_source_setting.png`：设置页「统一海报源」卡片（开关为开 + `cj.lziapi.com` 已启用 + 删除 / 添加地址入口）渲染正常。
+  - 「庆余年」也实测了，结论要如实说：booksru 这个源上 78 条结果几乎全是衍生短剧与 SEO 拼串（`庆余年全世界都以为我是废物太子`、`半拍心跳暖余年`、`宠物店的小秘密2021动漫免费观看完整版`），元数据站只有两站都有的那几条（`半拍心跳暖余年`、`岁岁有余年`、`春酒庆团圆` 出图），其余按拒贴规则留占位图——不是补图链路坏了，是这个源上没有正片条目。
+- 未验证：真机（用户自测）。元数据源挂了 / 断网时的表现只做了单测级验证（`fetcher` 抛异常 → 只当没海报并进 1 小时冷却，列表照常用原站图 / 占位图），没在模拟器上真拔网线跑一趟；备用线路 `playUrls / playFrom / episodeCount` 存了没用（下一版接线路时才读）；元数据源多于一个时的顺序试法只到单测（两个地址、第一个匹配上就不再打第二个）。
+- 备注：①补图完全在 ViewModel 层，`poster()` 任何失败都只返回空串，因此「源挂了整页仍能搜」是靠不 patch 实现的，没有额外降级代码；②详情页 `openDetails` 里 `recordView` 记的仍是点开那一刻的封面（海报后到时靠 `HomeViewModel.backfillMissingCovers` 自愈），这条与 T-0013 的最近浏览补图是同一条路径；③`EpisodeTitleRules` 那三个 token 表是为海报补的，改名（T-0018）共用它们，因此文件名里的 `正片 / 国产剧 / 第N集` 也不会再出现——已整理过（`tidiedAt > 0`）的老记录不回头重改。
+- 状态更新：2026-11-10 done（735 单测 0 失败；真实搜索四张截图 + prefs 命中统计；过程中抓到并修掉三处关键词切分缺陷与一处同名不同年的错贴）

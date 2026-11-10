@@ -113,6 +113,13 @@ internal val previewSourcesState = SourcesUiState(
     rows = listOf(
         SourceRowUi(previewSource, healthy = true, healthText = "已启用 · 运行正常"),
         SourceRowUi(previewSource.copy(id = "p2", name = "冷却站", enabled = false), healthy = false, healthText = "已停用")
+    ),
+    posterLookup = true,
+    posterSources = listOf(
+        PosterMetadataSource(id = "default-lziapi", name = "cj.lziapi.com",
+            base = PosterSourceRules.DEFAULT_BASE),
+        PosterMetadataSource(id = "https://b.example", name = "b.example",
+            base = "https://b.example", enabled = false)
     )
 )
 
@@ -214,6 +221,8 @@ fun SourcesScreenPreview() {
     AIPlayerTheme {
         SourcesScreen(previewSourcesState, allowMobileData = false, onSetAllowMobileData = {},
             tidyNaming = true, onSetTidyNaming = {},
+            onSetPosterLookup = {}, onAddPosterSource = { true },
+            onRemovePosterSource = {}, onSetPosterSourceEnabled = { _, _ -> },
             onBack = {}, onAdd = {}, onToggle = { _, _ -> },
             onLongPressRow = {}, onToggleSelect = {}, onToggleSelectAll = {},
             onExitManage = {}, onRequestDeleteSelected = {},
