@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -320,7 +321,7 @@ fun VideoPlayerScreen(
         }
     }
 
-    /** 手势 + 控制层 + 浮层，竖屏/全屏共用；compact 只影响间距与底部按钮行。 */
+    /** 手势 + 控制层 + 浮层，竖屏/全屏共用；compact 影响间距，且竖屏不画浮层里的进度条与底部操作行。 */
     @Composable
     fun PlayerStage(modifier: Modifier, compact: Boolean) {
         // 播放区底色固定黑色：视频画面之外无论留哪边，都不会露出页面的浅色背景。
@@ -339,10 +340,11 @@ fun VideoPlayerScreen(
                         var tapSeq = 0
 
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            if (down.isConsumed) return@awaitEachGesture
-                            val downPos = down.position
-                            val startTime = down.uptimeMillis
+                            val firstDown = awaitFirstDown(requireUnconsumed = false)
+                            if (firstDown.isConsumed) return@awaitEachGesture
+                            var tracked = firstDown
+                            var downPos = firstDown.position
+                            var startTime = firstDown.uptimeMillis
                             var axis = PlayerGestureRules.Axis.NONE
                             var longPress = false
                             var claimed = false
@@ -359,136 +361,184 @@ fun VideoPlayerScreen(
                             var levelSide: PlayerGestureRules.Side? = null
                             var levelStart = 0f
 
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    upPos = change.position
-                                    upTime = change.uptimeMillis
-                                    if (claimed) change.consume() else if (change.isConsumed) cancelled = true
-                                    break
-                                }
-                                if (!claimed && change.isConsumed) { cancelled = true; break }
-                                total += change.position - lastPos
-                                lastPos = change.position
-
-                                if (longPress) {
-                                    change.consume()
-                                    val speed = PlayerGestureRules.longPressSpeed(total.y / density)
-                                    if (speed != null && speed != speedOverlay) {
-                                        player.setPlaybackSpeed(speed)
-                                        speedOverlay = speed
-                                    }
-                                    continue
-                                }
-
-                                if (!claimed) {
-                                    if (change.uptimeMillis - startTime >= longPressTimeout) {
-                                        longPress = true
-                                        claimed = true
-                                        change.consume()
-                                        gestureBaseSpeed = player.playbackParameters.speed
-                                        val speed = PlayerGestureRules.longPressSpeed(total.y / density) ?: 1.5f
-                                        player.setPlaybackSpeed(speed)
-                                        speedOverlay = speed
-                                        continue
-                                    }
-                                    axis = PlayerGestureRules.axisOf(total.x, total.y, slop)
-                                    if (axis == PlayerGestureRules.Axis.NONE) continue
-                                    claimed = true
-                                    change.consume()
-                                    when (axis) {
-                                        PlayerGestureRules.Axis.HORIZONTAL -> {
-                                            val durationMs = player.duration.coerceAtLeast(0L)
-                                            if (durationMs > 0) {
-                                                seekDurationMs = durationMs
-                                                seekStartMs = player.currentPosition.coerceIn(0L, durationMs)
-                                                seekTargetMs = seekStartMs
-                                                accelerated = AcceleratedSeek(seekStartMs, durationMs)
-                                                seekPreview = SeekPreview(seekStartMs, seekTargetMs, seekDurationMs)
-                                            }
-                                        }
-                                        PlayerGestureRules.Axis.VERTICAL -> {
-                                            levelSide = PlayerGestureRules.sideOf(downPos.x, size.width.toFloat())
-                                            levelStart = when (levelSide) {
-                                                PlayerGestureRules.Side.BRIGHTNESS -> currentWindowBrightness(activity)
-                                                else -> currentVolume(audioManager)
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    change.consume()
-                                }
-
-                                when (axis) {
-                                    PlayerGestureRules.Axis.HORIZONTAL -> accelerated?.let { seek ->
-                                        seekTargetMs = seek.move(total.x / density)
-                                        seekPreview = SeekPreview(seekStartMs, seekTargetMs, seekDurationMs)
-                                    }
-                                    PlayerGestureRules.Axis.VERTICAL -> levelSide?.let { side ->
-                                        val fraction = -total.y / size.height.coerceAtLeast(1)
-                                        when (side) {
-                                            PlayerGestureRules.Side.BRIGHTNESS -> {
-                                                val level = PlayerGestureRules.adjustLevel(levelStart, fraction, min = 0.05f)
-                                                setWindowBrightness(activity, level)
-                                                levelOverlay = LevelOverlay(side, level)
-                                            }
-                                            PlayerGestureRules.Side.VOLUME -> {
-                                                val level = PlayerGestureRules.adjustLevel(levelStart, fraction)
-                                                applyVolume(audioManager, level)
-                                                levelOverlay = LevelOverlay(side, level)
-                                            }
-                                        }
-                                    }
-                                    else -> Unit
-                                }
+                            // 横屏是双手握持：先落屏的手掌/拇指会拿到第一个 down，真正按下的那根手指没人跟踪，
+                            // 长按倍速整个不触发。长按成立或拖拽锁向之前（claimed 未置真）改跟最后按下的手指。
+                            fun adopt(newDown: PointerInputChange) {
+                                tracked = newDown
+                                downPos = newDown.position
+                                startTime = newDown.uptimeMillis
+                                total = Offset.Zero
+                                lastPos = newDown.position
                             }
 
-                            when {
-                                longPress -> {
-                                    player.setPlaybackSpeed(gestureBaseSpeed)
-                                    // 监听器在浮层在场时会跳过临时速度；松手时显式把控件恢复到用户选的档位。
-                                    speedIndex = PlaybackSpeedRules.indexOf(gestureBaseSpeed)
-                                    speedOverlay = null
+                            // 原先长按只看事件到达：手指按住不动就没有 ACTION_MOVE，计时永远到不了点。
+                            // 补一个 View 版 onTouchEvent 同款的计时器，到点仍未被拖拽认领就进长按倍速。
+                            fun armLongPress() = uiScope.launch {
+                                delay(longPressTimeout)
+                                if (!claimed) {
+                                    longPress = true
+                                    claimed = true
+                                    gestureBaseSpeed = player.playbackParameters.speed
+                                    player.setPlaybackSpeed(1.5f)
+                                    speedOverlay = 1.5f
                                 }
-                                axis == PlayerGestureRules.Axis.HORIZONTAL -> {
-                                    if (!cancelled && accelerated != null && seekDurationMs > 0) {
-                                        player.seekTo(seekTargetMs)
-                                        position = seekTargetMs
+                            }
+                            var armJob = armLongPress()
+                            var gestureFinalized = false
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (!claimed) {
+                                        event.changes.lastOrNull {
+                                            it.pressed && !it.previousPressed &&
+                                                it.id != tracked.id && !it.isConsumed
+                                        }?.let { newDown ->
+                                            adopt(newDown)
+                                            // 换跟新的手指后重新计一次长按时长
+                                            armJob.cancel()
+                                            armJob = armLongPress()
+                                        }
                                     }
-                                    seekPreview = null
-                                }
-                                axis == PlayerGestureRules.Axis.VERTICAL -> Unit
-                                !claimed && !cancelled -> {
-                                    if (upTime - startTime >= longPressTimeout) {
-                                        // 长按到底没滑就松手：既不调速也不当单击。
-                                    } else {
-                                        val isDouble = upTime - lastTapUpTime in 1..doubleTapTimeout &&
-                                            (upPos - lastTapPos).getDistance() <= doubleTapSlop
-                                        if (isDouble) {
-                                            lastTapUpTime = 0L
-                                            tapSeq++
-                                            when (PlayerGestureRules.doubleTapZone(upPos.x, size.width.toFloat())) {
-                                                PlayerGestureRules.DoubleTapZone.BACK -> {
-                                                    seekBy(-PlayerGestureRules.EDGE_SEEK_MS)
-                                                    gestureHint = "后退 10 秒"
+                                    val change = event.changes.firstOrNull { it.id == tracked.id } ?: break
+                                    if (!change.pressed) {
+                                        upPos = change.position
+                                        upTime = change.uptimeMillis
+                                        if (claimed) change.consume() else if (change.isConsumed) cancelled = true
+                                        break
+                                    }
+                                    if (!claimed && change.isConsumed) { cancelled = true; break }
+                                    total += change.position - lastPos
+                                    lastPos = change.position
+
+                                    if (longPress) {
+                                        change.consume()
+                                        val speed = PlayerGestureRules.longPressSpeed(total.y / density)
+                                        if (speed != null && speed != speedOverlay) {
+                                            player.setPlaybackSpeed(speed)
+                                            speedOverlay = speed
+                                        }
+                                        continue
+                                    }
+
+                                    if (!claimed) {
+                                        if (change.uptimeMillis - startTime >= longPressTimeout) {
+                                            longPress = true
+                                            claimed = true
+                                            change.consume()
+                                            gestureBaseSpeed = player.playbackParameters.speed
+                                            val speed = PlayerGestureRules.longPressSpeed(total.y / density) ?: 1.5f
+                                            player.setPlaybackSpeed(speed)
+                                            speedOverlay = speed
+                                            continue
+                                        }
+                                        axis = PlayerGestureRules.axisOf(total.x, total.y, slop)
+                                        if (axis == PlayerGestureRules.Axis.NONE) continue
+                                        claimed = true
+                                        change.consume()
+                                        when (axis) {
+                                            PlayerGestureRules.Axis.HORIZONTAL -> {
+                                                val durationMs = player.duration.coerceAtLeast(0L)
+                                                if (durationMs > 0) {
+                                                    seekDurationMs = durationMs
+                                                    seekStartMs = player.currentPosition.coerceIn(0L, durationMs)
+                                                    seekTargetMs = seekStartMs
+                                                    accelerated = AcceleratedSeek(seekStartMs, durationMs)
+                                                    seekPreview = SeekPreview(seekStartMs, seekTargetMs, seekDurationMs)
                                                 }
-                                                PlayerGestureRules.DoubleTapZone.FORWARD -> {
-                                                    seekBy(PlayerGestureRules.EDGE_SEEK_MS)
-                                                    gestureHint = "前进 10 秒"
-                                                }
-                                                PlayerGestureRules.DoubleTapZone.CENTER -> togglePlay()
                                             }
+                                            PlayerGestureRules.Axis.VERTICAL -> {
+                                                levelSide = PlayerGestureRules.sideOf(downPos.x, size.width.toFloat())
+                                                levelStart = when (levelSide) {
+                                                    PlayerGestureRules.Side.BRIGHTNESS -> currentWindowBrightness(activity)
+                                                    else -> currentVolume(audioManager)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        change.consume()
+                                    }
+
+                                    when (axis) {
+                                        PlayerGestureRules.Axis.HORIZONTAL -> accelerated?.let { seek ->
+                                            seekTargetMs = seek.move(total.x / density)
+                                            seekPreview = SeekPreview(seekStartMs, seekTargetMs, seekDurationMs)
+                                        }
+                                        PlayerGestureRules.Axis.VERTICAL -> levelSide?.let { side ->
+                                            val fraction = -total.y / size.height.coerceAtLeast(1)
+                                            when (side) {
+                                                PlayerGestureRules.Side.BRIGHTNESS -> {
+                                                    val level = PlayerGestureRules.adjustLevel(levelStart, fraction, min = 0.05f)
+                                                    setWindowBrightness(activity, level)
+                                                    levelOverlay = LevelOverlay(side, level)
+                                                }
+                                                PlayerGestureRules.Side.VOLUME -> {
+                                                    val level = PlayerGestureRules.adjustLevel(levelStart, fraction)
+                                                    applyVolume(audioManager, level)
+                                                    levelOverlay = LevelOverlay(side, level)
+                                                }
+                                            }
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+
+                                gestureFinalized = true
+                                when {
+                                    longPress -> {
+                                        player.setPlaybackSpeed(gestureBaseSpeed)
+                                        // 监听器在浮层在场时会跳过临时速度；松手时显式把控件恢复到用户选的档位。
+                                        speedIndex = PlaybackSpeedRules.indexOf(gestureBaseSpeed)
+                                        speedOverlay = null
+                                    }
+                                    axis == PlayerGestureRules.Axis.HORIZONTAL -> {
+                                        if (!cancelled && accelerated != null && seekDurationMs > 0) {
+                                            player.seekTo(seekTargetMs)
+                                            position = seekTargetMs
+                                        }
+                                        seekPreview = null
+                                    }
+                                    axis == PlayerGestureRules.Axis.VERTICAL -> Unit
+                                    !claimed && !cancelled -> {
+                                        if (upTime - startTime >= longPressTimeout) {
+                                            // 长按到底没滑就松手：既不调速也不当单击。
                                         } else {
-                                            lastTapUpTime = upTime
-                                            lastTapPos = upPos
-                                            val seq = ++tapSeq
-                                            uiScope.launch {
-                                                delay(doubleTapTimeout + 60L)
-                                                if (seq == tapSeq) controlsVisible = !controlsVisible
+                                            val isDouble = upTime - lastTapUpTime in 1..doubleTapTimeout &&
+                                                (upPos - lastTapPos).getDistance() <= doubleTapSlop
+                                            if (isDouble) {
+                                                lastTapUpTime = 0L
+                                                tapSeq++
+                                                when (PlayerGestureRules.doubleTapZone(upPos.x, size.width.toFloat())) {
+                                                    PlayerGestureRules.DoubleTapZone.BACK -> {
+                                                        seekBy(-PlayerGestureRules.EDGE_SEEK_MS)
+                                                        gestureHint = "后退 10 秒"
+                                                    }
+                                                    PlayerGestureRules.DoubleTapZone.FORWARD -> {
+                                                        seekBy(PlayerGestureRules.EDGE_SEEK_MS)
+                                                        gestureHint = "前进 10 秒"
+                                                    }
+                                                    PlayerGestureRules.DoubleTapZone.CENTER -> togglePlay()
+                                                }
+                                            } else {
+                                                lastTapUpTime = upTime
+                                                lastTapPos = upPos
+                                                val seq = ++tapSeq
+                                                uiScope.launch {
+                                                    delay(doubleTapTimeout + 60L)
+                                                    if (seq == tapSeq) controlsVisible = !controlsVisible
+                                                }
                                             }
                                         }
                                     }
+                                }
+                            } finally {
+                                // 长按中途转屏会重建手势层，指针协程被取消，上面的收尾不会跑：
+                                // 这里兜底，别把临时倍速和「Nx」浮层永久留在屏幕上。
+                                armJob.cancel()
+                                if (!gestureFinalized && longPress) {
+                                    player.setPlaybackSpeed(gestureBaseSpeed)
+                                    speedIndex = PlaybackSpeedRules.indexOf(gestureBaseSpeed)
+                                    speedOverlay = null
                                 }
                             }
                         }
@@ -571,34 +621,35 @@ fun VideoPlayerScreen(
                             { player.seekTo((player.currentPosition + 10_000).coerceAtMost(duration)) },
                             if (compact) 28.dp else 34.dp)
                     }
-                    Column(
-                        Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                            .padding(horizontal = if (compact) 14.dp else 28.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(formatTime(shownPosition), color = MediaOverlayColors.TextPrimary, fontSize = 12.sp)
-                            Slider(
-                                value = sliderValue,
-                                onValueChange = {
-                                    scrubbing = true
-                                    scrubPosition = (it * duration).toLong()
-                                },
-                                onValueChangeFinished = {
-                                    seekTo(scrubPosition)
-                                    scrubbing = false
-                                },
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(30.dp),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = MediaOverlayColors.Accent,
-                                    activeTrackColor = MediaOverlayColors.Accent,
-                                    inactiveTrackColor = MediaOverlayColors.TrackInactive
+                    // 竖屏不画浮层进度条：视频下方详情区已有唯一的一条，画面里再放一条就成了两处可拖进度。
+                    // 这一整块（时间 + 进度条 + 底部操作行）只在全屏出现，全屏没有详情区，进度条只此一处。
+                    if (!compact) {
+                        Column(
+                            Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                                .padding(horizontal = 28.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(formatTime(shownPosition), color = MediaOverlayColors.TextPrimary, fontSize = 12.sp)
+                                Slider(
+                                    value = sliderValue,
+                                    onValueChange = {
+                                        scrubbing = true
+                                        scrubPosition = (it * duration).toLong()
+                                    },
+                                    onValueChangeFinished = {
+                                        seekTo(scrubPosition)
+                                        scrubbing = false
+                                    },
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(30.dp),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = MediaOverlayColors.Accent,
+                                        activeTrackColor = MediaOverlayColors.Accent,
+                                        inactiveTrackColor = MediaOverlayColors.TrackInactive
+                                    )
                                 )
-                            )
-                            Text(formatTime(duration), color = MediaOverlayColors.TextPrimary, fontSize = 12.sp)
-                        }
-                        if (!compact) {
-                            // 全屏才有底部操作行；竖屏的操作在视频下方的详情区，不重复塞两排。
+                                Text(formatTime(duration), color = MediaOverlayColors.TextPrimary, fontSize = 12.sp)
+                            }
                             // 方向切换只在右上角，这里不再放「退出全屏」；倍速也只保留一个控件。
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 PlayerAction(Icons.Default.SkipPrevious, "上一集", enabled = hasPrev, onClick = onPrev)
