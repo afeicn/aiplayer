@@ -296,13 +296,28 @@ object SourceHealthPolicy {
     /** 设置页手动恢复：完全清零。 */
     fun recover(): SourceHealth = SourceHealth()
 
-    /** 冷却期内不参与搜索。 */
-    fun isCoolingDown(health: SourceHealth, now: Long): Boolean = health.cooldownUntil > now
+    /**
+     * 旧版本在 9 次失败时写的是 `cooldownUntil = Long.MAX_VALUE`（永久冷却）。改成 7 天退避只影响
+     * 新写入的值，已落盘的老数据不迁移就永远处于冷却——冷却源不参与搜索，计数也等不到成功清零。
+     * 这里把它折算成「最后一次失败 + 7 天」；没有失败时间的老数据视为已过期。
+     */
+    fun migrated(health: SourceHealth): SourceHealth {
+        if (health.cooldownUntil != Long.MAX_VALUE) return health
+        val base = if (health.lastFailureAt > 0L) health.lastFailureAt else 0L
+        return health.copy(cooldownUntil = base + COOLDOWN_7D_MS)
+    }
 
-    fun tier(health: SourceHealth, now: Long): SourceCooldownTier = when {
-        health.consecutiveFailures >= THRESHOLD_LONG_TERM -> SourceCooldownTier.LONG_TERM
-        !isCoolingDown(health, now) -> SourceCooldownTier.ACTIVE
-        health.consecutiveFailures >= THRESHOLD_24H -> SourceCooldownTier.HOURS_24
-        else -> SourceCooldownTier.MINUTES_30
+    /** 冷却期内不参与搜索。 */
+    fun isCoolingDown(health: SourceHealth, now: Long): Boolean = migrated(health).cooldownUntil > now
+
+    fun tier(health: SourceHealth, now: Long): SourceCooldownTier {
+        val value = migrated(health)
+        return when {
+            // 先判冷却是否到期：老数据迁移后可能早已到期，仍显示「长期不可用」会误导。
+            !isCoolingDown(value, now) -> SourceCooldownTier.ACTIVE
+            value.consecutiveFailures >= THRESHOLD_LONG_TERM -> SourceCooldownTier.LONG_TERM
+            value.consecutiveFailures >= THRESHOLD_24H -> SourceCooldownTier.HOURS_24
+            else -> SourceCooldownTier.MINUTES_30
+        }
     }
 }

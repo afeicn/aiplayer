@@ -93,6 +93,34 @@ class SourceHealthPolicyTest {
     }
 
     @Test
+    fun legacyPermanentCooldownIsMigratedToSevenDays() {
+        // 旧版本 9 次失败写 Long.MAX_VALUE：读出来必须折算成「最后一次失败 + 7 天」，否则永久锁死。
+        val legacy = SourceHealth(
+            consecutiveFailures = 12,
+            cooldownUntil = Long.MAX_VALUE,
+            lastSuccessAt = t0 - 100_000L,
+            lastFailureAt = t0
+        )
+        assertTrue(SourceHealthPolicy.isCoolingDown(legacy, t0 + 1))
+        assertFalse(SourceHealthPolicy.isCoolingDown(legacy, t0 + SourceHealthPolicy.COOLDOWN_7D_MS + 1))
+        assertEquals(t0 + SourceHealthPolicy.COOLDOWN_7D_MS, SourceHealthPolicy.migrated(legacy).cooldownUntil)
+        assertEquals(
+            SourceCooldownTier.ACTIVE,
+            SourceHealthPolicy.tier(legacy, t0 + SourceHealthPolicy.COOLDOWN_7D_MS + 1)
+        )
+    }
+
+    @Test
+    fun legacyPermanentCooldownWithoutFailureTimeCountsAsExpired() {
+        // 没有失败时间的老数据折算到「纪元 + 7 天」，按真实时间看已经过期，不会再把源锁住。
+        val legacy = SourceHealth(consecutiveFailures = 9, cooldownUntil = Long.MAX_VALUE)
+        val now = 1_700_000_000_000L
+        assertEquals(SourceHealthPolicy.COOLDOWN_7D_MS, SourceHealthPolicy.migrated(legacy).cooldownUntil)
+        assertFalse(SourceHealthPolicy.isCoolingDown(legacy, now))
+        assertEquals(SourceCooldownTier.ACTIVE, SourceHealthPolicy.tier(legacy, now))
+    }
+
+    @Test
     fun recoverClearsEverything() {
         val health = fail(9)
         val recovered = SourceHealthPolicy.recover()

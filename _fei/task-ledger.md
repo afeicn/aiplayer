@@ -101,3 +101,16 @@
 - 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 646 用例 0 失败）
 - 未验证：删除到缓存数字刷新之间的真机时序（延时两次是经验值，Media3 删文件耗时因盘上文件数而异）；无新增 JVM 单测（改动是调用时机，纯规则 CacheSpaceRules 保持原样）
 - 状态更新：2026-11-10 done
+
+### T-0008 · 迁移旧版「永久冷却」（cooldownUntil = Long.MAX_VALUE），修复订阅源被永久跳过
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：in-progress
+- 范围：OnlineVideo.kt（SourceHealthPolicy 新增 migrated、isCoolingDown/tier 走迁移值）、OnlineSearchEngine.kt（health() 读盘即迁移）；测试 SourceHealthPolicyTest.kt
+- 依据：用户原话「我的订阅源6v电影为什么不能用」。设备取证：shared_prefs/online_source_health.xml 里该源 consecutiveFailures=12、cooldownUntil=9223372036854775807（旧版永久冷却），lastFailureAt=2026-10-27 14:23；T-0005 只改了「新写入」为 7 天退避，已落盘的 Long.MAX_VALUE 不迁移，isCoolingDown 永远为真，每次搜索都跳过该源。站点侧 2026-11-10 从设备实测：POST https://www.xb6v.com/e/search/so.php 返回 302 → result/?searchid=4302，结果页含 6 条 `<li class="post …">`，现有 empire 解析能命中——站点与搜索规则都没坏。
+- 方案要点：migrated() 把 Long.MAX_VALUE 按「lastFailureAt + 7 天」折算（无 lastFailureAt 时视为已过期）；isCoolingDown 内部先迁移；tier 先判冷却是否到期再判 LONG_TERM，避免已可搜索的源还显示「长期不可用」；health() 读盘返回迁移后的值
+- 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 648 用例 0 失败、2 跳过；SourceHealthPolicyTest 13/13，含新增 2 例：Long.MAX_VALUE 折算为「最后一次失败 + 7 天」且到期后可搜索、无失败时间的老数据视为已过期）
+- 未验证：迁移只在 JVM 单测里用造的 SourceHealth 验证过；真机上把 6v 源从永久冷却里放出来、搜索是否真能出结果由用户装新版后自测
+- 状态更新：2026-11-10 done

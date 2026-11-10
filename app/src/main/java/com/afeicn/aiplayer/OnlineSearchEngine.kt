@@ -151,6 +151,8 @@ class OnlineSourceStore(context: Context) : SourceRegistry {
                 lastFailureAt = item.optLong("lastFailureAt", 0L)
             )
         }.getOrDefault(SourceHealth())
+            // 老数据里的永久冷却（Long.MAX_VALUE）读出来就折算，别让界面和搜索各算一套。
+            .let(SourceHealthPolicy::migrated)
     }
 
     override fun recordSuccess(id: String) = saveHealth(id, SourceHealthPolicy.recordSuccess(System.currentTimeMillis()))
