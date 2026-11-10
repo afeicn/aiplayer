@@ -550,12 +550,18 @@ fun VideoPlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp)
                     ) {
                         PlayerIcon(Icons.Default.ArrowBack, "返回", onBack)
-                        Column(Modifier.weight(1f)) {
-                            Text(entry.name, color = MediaOverlayColors.TextPrimary,
-                                fontSize = if (compact) 13.sp else 15.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            if (entry.title.isNotBlank()) {
-                                Text(entry.title, color = MediaOverlayColors.TextSecondary, fontSize = 12.sp, maxLines = 1)
+                        // 竖屏页面顶部已有常驻标题栏，画面里不再叠一层「剧名/第N集」；
+                        // 全屏没有页面标题栏，片名只能留在浮层里。
+                        if (compact) {
+                            Spacer(Modifier.weight(1f))
+                        } else {
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.name, color = MediaOverlayColors.TextPrimary,
+                                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                if (entry.title.isNotBlank()) {
+                                    Text(entry.title, color = MediaOverlayColors.TextSecondary,
+                                        fontSize = 12.sp, maxLines = 1)
+                                }
                             }
                         }
                         if (entry.offlineOnly) {
@@ -761,17 +767,20 @@ fun VideoPlayerScreen(
             // 简介先让出「播放框最矮 4:3」与两处操作行的高度，剩余空间内部滚动，
             // 保证播放区无论简介长短都不会被压扁，页面底部也不再留大片空白。
             val stageMinHeight = (maxWidth - 40.dp) * 3f / 4f
-            val blurbMaxHeight = (maxHeight - stageMinHeight - 270.dp)
+            val blurbMaxHeight = (maxHeight - stageMinHeight - 290.dp)
                 .coerceAtLeast(56.dp).coerceAtMost(200.dp)
             Column(
                 Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                     .padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 标题常驻页面顶部；视频区顶部同名一行是点按才出现的浮层，不占常驻内容。
-                // 旧的「第1集 · 第1集」副标题与进度条下的「下一集：…」整行都在重复标题，已删。
+                // 标题只在页面顶部这一处（竖屏画面浮层里的同名片段已删），
+                // 底部再留 16dp，播放区不贴着标题栏。
                 val headerTitle = workTitle.ifBlank { entry.title.ifBlank { entry.name } }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    Modifier.padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         headerTitle, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold, maxLines = 1
