@@ -241,6 +241,8 @@ data class EpisodeSheetUiState(
     val statuses: Map<Int, DownloadTaskState> = emptyMap(),
     /** 这部剧上次播到第几集（0 = 没有记录），播放模式显示「继续上次播放」。 */
     val resumeEpisode: Int = 0,
+    /** 正在播的这一集（0 = 播放页之外打开面板，没有「正在播」）。播放模式用它高亮当前集。 */
+    val playingEpisode: Int = 0,
     /** 正在解析播放地址的集号（null = 没有），播放模式该格显示转圈。 */
     val resolvingEpisode: Int? = null,
     val notice: String? = null,
@@ -407,7 +409,8 @@ class EpisodeSheetViewModel : ViewModel() {
     fun play(title: String, episode: EpisodeLink, onResult: (MediaEntry?) -> Unit) {
         // 记「这部剧上次播到第几集」，下次进播放面板给「继续上次播放」；同时记住总集数供越界校验。
         AppContainer.playbackProgress.saveLastEpisode(title, episode.index, knownEpisodeTotal())
-        _state.value = _state.value.copy(resumeEpisode = episode.index)
+        // 点完先把手里这一集标成当前集：面板还开着的一瞬（解析、起播）高亮就跟着走，不等播放页刷新
+        _state.value = _state.value.copy(resumeEpisode = episode.index, playingEpisode = episode.index)
         // 已下载的集优先离线播：同一部剧同一集只播一次，不再回网络解析起播。
         OfflineLibrary.downloadedEpisode(
             OfflineDownloadManager.downloads.value, title, episode.index, episode.name

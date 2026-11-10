@@ -841,7 +841,13 @@ fun EpisodeSheet(
     // 每页 30 集：超过 30 集出分页签，页签只在多页时显示；选择集跨页保留。
     val pageSize = 30
     val pageCount = ((total + pageSize - 1) / pageSize).coerceAtLeast(1)
-    var page by remember(state.title, state.episodes) { mutableStateOf(0) }
+    // 播放页打开时直接停在正在播那一集的分页，否则高亮格在另一页等于没高亮；详情页打开仍是第一页。
+    var page by remember(state.title, state.episodes) {
+        mutableStateOf(
+            if (state.playingEpisode > 0)
+                ((state.playingEpisode - 1) / pageSize).coerceAtMost(pageCount - 1) else 0
+        )
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
         sheetMaxWidth = 620.dp, dragHandle = { BottomSheetDefaults.DragHandle() }) {
@@ -893,9 +899,11 @@ fun EpisodeSheet(
                                 group.forEach { n ->
                                     EpisodeCell(n, EpisodeDownloadRules.statusOf(state.statuses[n]),
                                         selected = false,
-                                        // 每集都可点播（与下载状态无关）；上次播过的那格高亮。
+                                        // 每集都可点播（与下载状态无关）；正在播的那格高亮，
+                                        // 播放页之外打开面板没有「正在播」，退回高亮上次播过的那格。
                                         enabled = true,
-                                        marked = n == state.resumeEpisode,
+                                        marked = n == (state.playingEpisode.takeIf { it > 0 }
+                                            ?: state.resumeEpisode),
                                         resolving = state.resolvingEpisode == n,
                                         onClick = {
                                             state.episodes.firstOrNull { it.index == n }?.let(onPlay)

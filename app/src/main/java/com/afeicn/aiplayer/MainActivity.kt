@@ -751,8 +751,12 @@ private fun PlayerApp(activity: MainActivity) {
     }
 
     if (sheetTarget != null) {
+        // 播放页里打开选集：当前集高亮跟着正在播的这一集，不依赖落库进度（进度可能还停在前一集）
+        val playingNow =
+            if (page == Page.PLAYER && sheetMode == EpisodeSheetMode.PLAY)
+                playerCursor.currentEntry?.episodeNumber ?: 0 else 0
         EpisodeSheet(
-            state = sheetState,
+            state = sheetState.copy(playingEpisode = playingNow),
             mode = sheetMode,
             onDismiss = { sheetTarget = null },
             onPlay = { episode ->

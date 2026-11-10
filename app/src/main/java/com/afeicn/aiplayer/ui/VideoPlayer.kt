@@ -567,6 +567,16 @@ fun VideoPlayerScreen(
                         if (entry.offlineOnly) {
                             Text("离线", fontSize = 10.sp, color = MediaOverlayColors.TextSecondary)
                         }
+                        // 竖屏的倍速从切集行挪到这里，和投屏、全屏同一组；全屏仍留在底部操作行。
+                        if (compact) {
+                            SpeedControl(
+                                speed = PlaybackSpeedRules.speedAt(speedIndex),
+                                expanded = speedMenuOpen,
+                                onExpandedChange = ::setSpeedMenuOpen,
+                                onSpeedSelected = ::selectSpeed,
+                                overlay = true
+                            )
+                        }
                         // 投屏放在方向切换左侧：最右边的位置仍然只留给横竖屏切换。
                         if (entry.isNetwork) {
                             PlayerIcon(
@@ -575,7 +585,6 @@ fun VideoPlayerScreen(
                                 ::openCastSheet
                             )
                         }
-                        // 倍速已合并到下方唯一控件（全屏在底部操作行，竖屏在视频下方详情区）。
                         when (PlayerDisplayRules.orientationToggle(entry.kind, isFullscreen)) {
                             OrientationToggle.ENTER_FULLSCREEN -> PlayerIcon(
                                 Icons.Default.Fullscreen, "全屏", onToggleFullscreen
@@ -815,22 +824,29 @@ fun VideoPlayerScreen(
                     Text(formatTime(duration), style = MaterialTheme.typography.labelMedium)
                 }
 
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    InfoButton(Icons.Default.SkipPrevious, "上一集", hasPrev, onPrev)
-                    InfoButton(Icons.Default.SkipNext, "下一集", hasNext, onNext)
-                    if (hasEpisodePicker) InfoButton(Icons.Default.List, "选集", true, onEpisodes)
-                    Spacer(Modifier.weight(1f))
-                    // 方向切换在视频区右上角；这里放唯一的倍速控件，按钮本身显示当前档位。
-                    SpeedControl(
-                        speed = PlaybackSpeedRules.speedAt(speedIndex),
-                        expanded = speedMenuOpen,
-                        onExpandedChange = ::setSpeedMenuOpen,
-                        onSpeedSelected = ::selectSpeed,
-                        overlay = false
+                // 切集行三栏：左「上一集」、中间实底「选集」、右「下一集」。
+                // 用 Box 对齐而不是 SpaceBetween——左右按钮文字宽度不同也不会把中间那颗挤偏。
+                // 倍速不在这行里，挪到播放框右上角和投屏/全屏放一起。
+                Box(Modifier.fillMaxWidth()) {
+                    EpisodeSkipButton(
+                        Icons.Default.SkipPrevious, "上一集", hasPrev, onPrev,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
+                    if (hasEpisodePicker) {
+                        Button(
+                            onClick = onEpisodes,
+                            modifier = Modifier.align(Alignment.Center),
+                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Default.List, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("选集", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    EpisodeSkipButton(
+                        Icons.Default.SkipNext, "下一集", hasNext, onNext,
+                        modifier = Modifier.align(Alignment.CenterEnd)
                     )
                 }
 
@@ -895,22 +911,24 @@ private fun AudioCanvas(modifier: Modifier) {
     }
 }
 
-/** 竖屏详情区的按钮：跟随 Material 主题（不是视频浮层）。 */
+/** 切集行左右两颗：无边框、文字小，视觉让位给中间的「选集」主按钮；跟随页面主题而非视频浮层配色。 */
 @Composable
-private fun InfoButton(
+private fun EpisodeSkipButton(
     image: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    enabled: Boolean = true,
-    onClick: () -> Unit
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    OutlinedButton(
+    TextButton(
         onClick = onClick,
         enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
         shape = RoundedCornerShape(14.dp)
     ) {
         Icon(image, null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(4.dp))
         Text(label, fontSize = 12.sp)
     }
 }

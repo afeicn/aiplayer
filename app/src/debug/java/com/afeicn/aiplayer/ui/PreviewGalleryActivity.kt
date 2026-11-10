@@ -17,7 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -28,6 +30,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import com.afeicn.aiplayer.AggregatedVod
 import com.afeicn.aiplayer.AppContainer
+import com.afeicn.aiplayer.DownloadTaskState
+import com.afeicn.aiplayer.EpisodeLink
+import com.afeicn.aiplayer.EpisodeSheetUiState
 import com.afeicn.aiplayer.EpisodeSheetViewModel
 import com.afeicn.aiplayer.HomeViewModel
 import com.afeicn.aiplayer.MediaEntry
@@ -265,6 +270,8 @@ private fun PlayerGalleryScreen(media: String?, fullscreen: Boolean) {
             prepare()
         }
     }
+    // 切集行与选集面板只有竖屏才有（全屏那套排在底部操作行里）
+    var sheetOpen by remember { mutableStateOf(false) }
     // 截图预览不接后台服务，直接把全局播放器交给播放页（仅 debug 源）。
     VideoPlayerScreen(
         entry = entry,
@@ -285,9 +292,26 @@ private fun PlayerGalleryScreen(media: String?, fullscreen: Boolean) {
                 "北齐的沈重、江南的明家各自把算盘打到他头上。" +
                 "他一手握着黑骑，一手攥着内库银钱，" +
                 "却发现真正要面对的对手在宫城之内。",
-        hasEpisodePicker = false,
+        hasEpisodePicker = !fullscreen,
         hasPrev = true, hasNext = true,
-        onBack = {}, onPrev = {}, onNext = {}, onEpisodes = {},
+        onBack = {}, onPrev = {}, onNext = {}, onEpisodes = { sheetOpen = true },
         onToggleFullscreen = {}, onSaveProgress = {}
     )
+    if (sheetOpen) {
+        EpisodeSheet(
+            // 42 集：够看出 30 集一页的分页签与面板内滚动；第 8 集对上面 entry 的「第 8 集」，核对当前集高亮
+            state = EpisodeSheetUiState(
+                title = "庆余年 第二季",
+                episodes = (1..42).map { EpisodeLink(it, "第${it}集", "https://example.org/play/$it") },
+                statuses = (1..6).associateWith { DownloadTaskState.COMPLETED },
+                resumeEpisode = 8,
+                playingEpisode = 8
+            ),
+            mode = EpisodeSheetMode.PLAY,
+            onDismiss = { sheetOpen = false },
+            // 画廊不接播放器切集，点格子只核对「点一集→面板关掉」这条路径
+            onPlay = { sheetOpen = false },
+            onDownload = {}
+        )
+    }
 }
