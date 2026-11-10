@@ -61,6 +61,7 @@ object OfflineDownloadManager {
     val cacheSizeTextFlow: StateFlow<String> = _cacheSizeText.asStateFlow()
     private var cacheSpaceJob: Job? = null
     private var cacheSpaceComputedAt = 0L
+    private var cacheRefreshAfterRemoveJob: Job? = null
 
     /** 「获取地址中」占位任务的 id 集合（无 Media3 记录，由 [SubscriptionPipeline] 后台解析推进）。 */
     private val _resolvingIds = MutableStateFlow<Set<String>>(emptySet())
@@ -93,6 +94,9 @@ object OfflineDownloadManager {
 
     /** 单条删除的撤销窗口时长。 */
     const val UNDO_WINDOW_MS = 5_000L
+
+    /** 删除后补算缓存占用的延时：Media3 删文件是异步的，等它落地再统计。 */
+    const val CACHE_REFRESH_AFTER_REMOVE_MS = 1_000L
 
     @Synchronized
     fun ensureInitialized(context: Context): DownloadManager {
@@ -242,6 +246,7 @@ object OfflineDownloadManager {
         failureByDownloadId.remove(id)
         _resolvingIds.value = _resolvingIds.value - id
         refresh()
+        refreshCacheSpaceAfterRemoval(context)
     }
 
     /**
@@ -272,6 +277,7 @@ object OfflineDownloadManager {
         store?.remove(id)
         failureByDownloadId.remove(id)
         refresh()
+        refreshCacheSpaceAfterRemoval(context)
     }
 
     /** 设置页「清理全部」：移除所有任务、清元数据、删缓存目录并停前台服务。 */    fun clearAll(context: Context) {
@@ -299,6 +305,7 @@ object OfflineDownloadManager {
         if (dir.exists()) runCatching { dir.deleteRecursively() }
         runCatching { ctx.stopService(Intent(ctx, OfflineDownloadService::class.java)) }
         _downloads.value = emptyList()
+        refreshCacheSpace(ctx, force = true)
     }
 
     /**
@@ -398,6 +405,21 @@ object OfflineDownloadManager {
                 OfflineDownloadRules.formatBytes(cacheSpaceBytes(context))
             }
             _cacheSizeText.value = text
+        }
+    }
+
+    /**
+     * 删除任务后强制重算缓存占用（绕开 TTL）。批量删除会连调多次，只保留最后一条计时链；
+     * 延时两轮：第一轮抓大多数场景，第二轮兜 Media3 异步删文件晚落地的尾巴。
+     */
+    private fun refreshCacheSpaceAfterRemoval(context: Context) {
+        // 每来一次删除就重置窗口：批量删时以最后一次删除为起点往后算。
+        cacheRefreshAfterRemoveJob?.cancel()
+        cacheRefreshAfterRemoveJob = scope.launch {
+            kotlinx.coroutines.delay(CACHE_REFRESH_AFTER_REMOVE_MS)
+            refreshCacheSpace(context, force = true)
+            kotlinx.coroutines.delay(CACHE_REFRESH_AFTER_REMOVE_MS)
+            refreshCacheSpace(context, force = true)
         }
     }
 

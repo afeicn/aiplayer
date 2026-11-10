@@ -88,3 +88,16 @@
 - 验证：2026-11-09 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 646 用例 0 失败；OfflineLibraryTest 35/35，含新增 2 例：groupCompletedTasks 只收已完成按剧名排序分组、空输入返回空）
 - 未验证：详情页「删除整部」入口、确认对话框、下载管理「已完成」分组渲染都在 Composable/MainActivity 层，无 JVM 单测；真机按剧整体删除的操作由用户自测
 - 状态更新：2026-11-09 done（实现按方案落地；与 T-0005 同一 commit）
+
+### T-0007 · 下载管理删除任务后「缓存占用」要立即更新
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：done
+- 范围：OfflineDownloadManager.kt（删除路径强制补算缓存占用）；无新增测试
+- 依据：用户原话「下载管理界面，删除之后，缓存占用要更新一下」。现状 cacheSizeText 只在首页 800ms 轮询里调 OfflineDownloadManager.cacheSizeText() 触发重算，且被 CacheSpaceRules.TTL_MS=15s 去重——删完最多 15 秒数字才变；而 Media3 删文件本身是异步的，立即算也可能读到未删完的目录。
+- 方案要点：删除（remove/doRemove/clearAll）后走 refreshCacheSpaceAfterRemoval：绕开 TTL 强制重算，延时 1s、2s 两轮兜异步删文件的尾巴；批量删除只保留最后一次删除的计时链
+- 验证：2026-11-10 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0（全量 646 用例 0 失败）
+- 未验证：删除到缓存数字刷新之间的真机时序（延时两次是经验值，Media3 删文件耗时因盘上文件数而异）；无新增 JVM 单测（改动是调用时机，纯规则 CacheSpaceRules 保持原样）
+- 状态更新：2026-11-10 done
