@@ -64,7 +64,7 @@ class PreviewGalleryActivity : ComponentActivity() {
         val screen = intent.getStringExtra("screen").orEmpty()
         // 可选：传入本地视频地址，播放页就能拿到真实 duration（拖动预览需要）。
         val media = intent.getStringExtra("media")
-        // 播放页必须横屏；其余保持竖屏。
+        // 全屏播放页要横屏（player-portrait 是竖屏排布核对用的）；其余保持竖屏。
         if (screen == "player" || screen == "player-queue") {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
@@ -190,7 +190,10 @@ private fun GalleryScreen(
             )
         }
 
-        "player" -> PlayerGalleryScreen(media)
+        "player" -> PlayerGalleryScreen(media, fullscreen = true)
+
+        // 竖屏播放页排布核对：标题在顶、播放区吃满中部、底部简介不再留大片空白。
+        "player-portrait" -> PlayerGalleryScreen(media, fullscreen = false)
 
         // 回归用：验证切集后标题与「上一集/下一集」是否随真实游标刷新。
         "player-queue" -> {
@@ -208,7 +211,6 @@ private fun GalleryScreen(
                     hasEpisodePicker = false,
                     hasPrev = cursor.hasPrev,
                     hasNext = cursor.hasNext,
-                    nextEntryName = cursor.nextEntryName,
                     onBack = {}, onPrev = { playerVm.prev() }, onNext = { playerVm.next() },
                     onEpisodes = {}, onToggleFullscreen = {}, onSaveProgress = {}
                 )
@@ -245,14 +247,15 @@ private fun GalleryScreen(
  * 这样进度条有 duration，横向拖动才会出现快进预览浮层（生产代码不参与）。
  */
 @Composable
-private fun PlayerGalleryScreen(media: String?) {
+private fun PlayerGalleryScreen(media: String?, fullscreen: Boolean) {
     val context = LocalContext.current
     // 没有本地样品时退回公开测试流的地址（只影响截图，不影响生产播放链路）。
     val entry = remember(media) {
         MediaEntry(
             uri = Uri.parse(media ?: "https://storage.googleapis.com/exoplayer-test-media-0/playlist.m3u8"),
             name = "庆余年 第二季", kind = MediaKind.VIDEO,
-            folder = "在线播放", extension = "m3u8", title = "第 8 集"
+            folder = "在线播放", extension = "m3u8", title = "第 8 集",
+            episodeNumber = 8
         )
     }
     val player = remember { PlayerEngine.player(context) }
@@ -266,13 +269,16 @@ private fun PlayerGalleryScreen(media: String?) {
     VideoPlayerScreen(
         entry = entry,
         player = player,
-        isFullscreen = true,
+        isFullscreen = fullscreen,
         isInPip = false,
         workTitle = entry.name,
-        blurb = "",
+        // 故意带上连排的「电视剧」，核对简介去重是否生效。
+        blurb = if (fullscreen) "" else
+            "某年某月，少年范闲身怀现代记忆卷入京都权谋。" +
+                "这部剧是古装剧电视剧电视剧电视剧，悬疑与权谋并进，" +
+                "庙堂与江湖的拉扯从第一季延续到第二季。",
         hasEpisodePicker = false,
         hasPrev = true, hasNext = true,
-        nextEntryName = "第 9 集",
         onBack = {}, onPrev = {}, onNext = {}, onEpisodes = {},
         onToggleFullscreen = {}, onSaveProgress = {}
     )

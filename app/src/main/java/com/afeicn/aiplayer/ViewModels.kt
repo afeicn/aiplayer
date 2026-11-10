@@ -1128,9 +1128,7 @@ data class PlayerCursor(
     val hasPrev: Boolean,
     val hasNext: Boolean,
     val queueSize: Int,
-    val position: Int,
-    /** 竖屏详情区「下一集」用的名称；没有下一集为 null。 */
-    val nextEntryName: String? = null
+    val position: Int
 )
 
 /**
@@ -1153,8 +1151,7 @@ internal object PlayerCursorRules {
         hasPrev = hasPrev(index, queue.size),
         hasNext = hasNext(index, queue.size),
         queueSize = queue.size,
-        position = position(index, queue.size),
-        nextEntryName = PlaybackQueueRules.nextNameOf(queue, index)
+        position = position(index, queue.size)
     )
 }
 

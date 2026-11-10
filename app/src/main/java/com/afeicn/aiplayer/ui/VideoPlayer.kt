@@ -25,7 +25,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -42,7 +44,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.afeicn.aiplayer.AcceleratedSeek
@@ -53,6 +54,7 @@ import com.afeicn.aiplayer.OrientationToggle
 import com.afeicn.aiplayer.PlaybackSpeedRules
 import com.afeicn.aiplayer.PlayerDisplayRules
 import com.afeicn.aiplayer.PlayerGestureRules
+import com.afeicn.aiplayer.VodBlurbParser
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -61,7 +63,8 @@ import kotlin.math.roundToInt
 /**
  * 播放页：竖屏是默认形态，横屏/手动全屏切到全屏控制层。
  *
- * - 竖屏：上方 16:9 视频区（FIT 不裁切），下方集名、进度、上一/下一集、选集、简介；
+ * - 竖屏：顶部标题，中部播放区吃满标题与详情之间的全部空间（播放框不低于 4:3，
+ *   宽画幅由 PlayerView 的 FIT 上下留黑边，不裁切不拉伸），下方固定进度、上一/下一集、选集、简介；
  * - 全屏：沿用原来的手势 + 控制层，整屏显示；
  * - PiP：只保留视频画面（详情区不缩进小窗）；
  * - 音频条目：竖屏显示音频卡片，不再转横屏黑屏。
@@ -81,7 +84,6 @@ fun VideoPlayerScreen(
     hasEpisodePicker: Boolean,
     hasPrev: Boolean,
     hasNext: Boolean,
-    nextEntryName: String?,
     onBack: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
@@ -116,17 +118,6 @@ fun VideoPlayerScreen(
     val castActive = castState.activeDevice != null
     // 投屏时按钮图标跟电视端走（本地播放器已经暂停），否则跟本地播放器。
     val displayPlaying = if (castActive) !castState.paused else playing
-
-    // 竖屏播放区跟随视频真实画幅：4:3 / 2.35:1 不再左右留白，16:9 片源和原来一致。
-    var videoStageAspect by remember(player) {
-        mutableFloatStateOf(
-            PlayerDisplayRules.videoStageAspect(
-                player.videoSize.width,
-                player.videoSize.height,
-                player.videoSize.pixelWidthHeightRatio
-            )
-        )
-    }
 
     // ==================== 手势层状态（行为对齐 104vplayer GesturePlayerView） ====================
     val activity = remember(context) { context.findActivity() }
@@ -205,12 +196,6 @@ fun VideoPlayerScreen(
                 if (speedOverlay == null) {
                     speedIndex = PlaybackSpeedRules.indexOf(playbackParameters.speed)
                 }
-            }
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                videoStageAspect = PlayerDisplayRules.videoStageAspect(
-                    videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio
-                )
             }
         }
         player.addListener(listener)
@@ -772,67 +757,58 @@ fun VideoPlayerScreen(
     if (isFullscreen) {
         PlayerStage(Modifier.fillMaxSize(), compact = false)
     } else {
-        Column(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding()
-        ) {
-            // 顶部视频区铺满宽度，高度按视频真实画幅算（未知时 16:9）；FIT 不裁切。
-            PlayerStage(Modifier.fillMaxWidth().aspectRatio(videoStageAspect), compact = true)
+        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            // 简介先让出「播放框最矮 4:3」与两处操作行的高度，剩余空间内部滚动，
+            // 保证播放区无论简介长短都不会被压扁，页面底部也不再留大片空白。
+            val stageMinHeight = (maxWidth - 40.dp) * 3f / 4f
+            val blurbMaxHeight = (maxHeight - stageMinHeight - 270.dp)
+                .coerceAtLeast(56.dp).coerceAtMost(200.dp)
             Column(
-                Modifier.weight(1f).fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(entry.name, style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold, maxLines = 2)
-                    val subtitle = listOfNotNull(
-                        entry.title.takeIf { it.isNotBlank() },
-                        entry.episodeNumber?.let { "第 $it 集" }
-                    ).joinToString(" · ")
-                    if (subtitle.isNotBlank()) {
-                        Text(subtitle, style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (workTitle.isNotBlank() && workTitle != entry.name) {
-                        Text(workTitle, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 标题常驻页面顶部；视频区顶部同名一行是点按才出现的浮层，不占常驻内容。
+                // 旧的「第1集 · 第1集」副标题与进度条下的「下一集：…」整行都在重复标题，已删。
+                val headerTitle = workTitle.ifBlank { entry.title.ifBlank { entry.name } }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        headerTitle, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold, maxLines = 1
+                    )
+                    entry.episodeNumber?.let {
+                        Text(
+                            "第 $it 集", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(formatTime(shownPosition), style = MaterialTheme.typography.labelMedium)
-                        Slider(
-                            value = sliderValue,
-                            onValueChange = {
-                                scrubbing = true
-                                scrubPosition = (it * duration).toLong()
-                            },
-                            onValueChangeFinished = {
-                                seekTo(scrubPosition)
-                                scrubbing = false
-                            },
-                            enabled = duration > 0,
-                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
-                            )
-                        )
-                        Text(formatTime(duration), style = MaterialTheme.typography.labelMedium)
-                    }
-                    if (hasNext) {
-                        Text(
-                            "下一集：${nextEntryName ?: "—"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
+                // 播放区吃满标题与详情之间的全部空间：视频画幅比播放框宽（16:9、超宽）时
+                // PlayerView 的 FIT 在框内上下留黑边，画幅更窄时左右留——不裁切、不拉伸。
+                PlayerStage(
+                    Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)),
+                    compact = true
+                )
+
+                // 进度条唯一且自绘：M3 Slider 默认实现会在拖动手柄旁多画一根「停止指示」竖条，
+                // 位置跟着手柄错位，观感像手柄画歪。
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(formatTime(shownPosition), style = MaterialTheme.typography.labelMedium)
+                    SeekBar(
+                        fraction = sliderValue,
+                        enabled = duration > 0,
+                        onScrub = { fraction ->
+                            scrubbing = true
+                            scrubPosition = (fraction * duration).toLong()
+                        },
+                        onScrubEnd = {
+                            seekTo(scrubPosition)
+                            scrubbing = false
+                        },
+                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+                    )
+                    Text(formatTime(duration), style = MaterialTheme.typography.labelMedium)
                 }
 
                 Row(
@@ -857,9 +833,12 @@ fun VideoPlayerScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("简介", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        blurb.ifBlank { "暂无简介" },
+                        // 旧版本落库的简介没做过连排去重，显示前再清一遍，别逼用户删记录重下。
+                        VodBlurbParser.dedupeRepeatedPhrases(blurb).ifBlank { "暂无简介" },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = blurbMaxHeight)
+                            .verticalScroll(rememberScrollState())
                     )
                 }
             }
@@ -928,6 +907,67 @@ private fun InfoButton(
         Icon(image, null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(5.dp))
         Text(label, fontSize = 12.sp)
+    }
+}
+
+/**
+ * 竖屏自绘进度条：点击/拖拽都直接落点，手柄圆心与已播段端点严格重合。
+ * 不用 M3 Slider——它的默认轨道会在已播段末端多画一根「停止指示」竖条，
+ * 看起来像手柄错位，且颜色参数无法关掉。
+ */
+@Composable
+private fun SeekBar(
+    fraction: Float,
+    enabled: Boolean,
+    onScrub: (Float) -> Unit,
+    onScrubEnd: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    Box(
+        modifier.fillMaxWidth().height(28.dp)
+            .then(
+                if (enabled) Modifier.pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        onScrub((down.position.x / size.width).coerceIn(0f, 1f))
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            onScrub((change.position.x / size.width).coerceIn(0f, 1f))
+                        }
+                        onScrubEnd()
+                    }
+                } else Modifier
+            )
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val thumbRadius = 7.dp.toPx()
+            val trackHeight = 4.dp.toPx()
+            val centerY = size.height / 2f
+            val startX = thumbRadius
+            val span = (size.width - thumbRadius * 2f).coerceAtLeast(0f)
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(startX, centerY - trackHeight / 2f),
+                size = Size(span, trackHeight),
+                cornerRadius = CornerRadius(trackHeight / 2f)
+            )
+            val thumbX = startX + fraction.coerceIn(0f, 1f) * span
+            if (thumbX > startX) {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(startX, centerY - trackHeight / 2f),
+                    size = Size(thumbX - startX, trackHeight),
+                    cornerRadius = CornerRadius(trackHeight / 2f)
+                )
+            }
+            drawCircle(color = activeColor, radius = thumbRadius, center = Offset(thumbX, centerY))
+        }
     }
 }
 

@@ -52,12 +52,4 @@ class PlaybackQueueRulesTest {
         assertNull(PlaybackQueueRules.episodeNumber(listOf(1, 2), -1))
         assertNull(PlaybackQueueRules.episodeNumber(listOf(1, 2), 5))
     }
-
-    @Test
-    fun 下一集名称取队列下一条() {
-        assertEquals("第 2 集", PlaybackQueueRules.nextEntryName(listOf("第 1 集", "第 2 集"), 0))
-        assertNull(PlaybackQueueRules.nextEntryName(listOf("第 1 集", "第 2 集"), 1))
-        assertNull(PlaybackQueueRules.nextEntryName(listOf("第 1 集"), 0))
-        assertNull(PlaybackQueueRules.nextEntryName(emptyList(), 0))
-    }
 }

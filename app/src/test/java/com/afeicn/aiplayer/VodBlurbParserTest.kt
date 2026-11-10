@@ -148,4 +148,31 @@ class VodBlurbParserTest {
         assertEquals("", VodBlurbParser.extract(""))
         assertEquals("", VodBlurbParser.extract("<html><body><p>只有播放列表</p></body></html>"))
     }
+
+    // ==================== 连排重复片段 ====================
+
+    @Test
+    fun 简介里连排的电视剧合并成一次() {
+        val html = """<meta name="description" content="《把黑夜点燃》是国产电视剧电视剧电视剧，悬疑刑侦题材。">"""
+        assertEquals("《把黑夜点燃》是国产电视剧，悬疑刑侦题材。", VodBlurbParser.extract(html))
+    }
+
+    @Test
+    fun API字段也做连排合并() {
+        val cleaned = VodBlurbParser.fromApiField("古装剧悬疑剧悬疑剧悬疑剧剧情紧凑")
+        assertEquals("古装剧悬疑剧剧情紧凑", cleaned)
+    }
+
+    @Test
+    fun 自然的两遍叠写不动() {
+        val html = """<meta name="description" content="这条路很长很长，但真相迟早会到。">"""
+        assertEquals("这条路很长很长，但真相迟早会到。", VodBlurbParser.extract(html))
+    }
+
+    @Test
+    fun 单一字符长串不被合并() {
+        // 「雨雨雨…」这类占位串要留给超长截断逻辑，不能在这一步被吃掉。
+        val raw = "雨".repeat(60)
+        assertEquals(raw, VodBlurbParser.dedupeRepeatedPhrases(raw))
+    }
 }

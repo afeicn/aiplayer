@@ -717,7 +717,6 @@ private fun PlayerApp(activity: MainActivity) {
                         hasEpisodePicker = playSheet != null,
                         hasPrev = playerCursor.hasPrev,
                         hasNext = playerCursor.hasNext,
-                        nextEntryName = playerCursor.nextEntryName,
                         onBack = ::goBack,
                         onPrev = { playerVm.prev() },
                         onNext = { playerVm.next() },

@@ -110,8 +110,22 @@ object VodBlurbParser {
         return ""
     }
 
+    /**
+     * 连排片段合并：站点简介（尤其 CMS 的 SEO 堆砌）常把同一片段连着排两三遍，
+     * 如「国产电视剧电视剧电视剧」。连续出现 3 次及以上才合并成一次；
+     * 自然语言里的两遍叠写（「很长很长」）不动。
+     * 单一字符的长串（「雨雨雨…」占位垃圾）不合并——那是截断测试与乱码排版依赖的形态。
+     */
+    private val REPEATED_PHRASE = Regex("""([\p{IsHan}A-Za-z0-9]{2,8})\1{2,}""")
+
+    fun dedupeRepeatedPhrases(text: String): String =
+        REPEATED_PHRASE.replace(text) { match ->
+            val unit = match.groupValues[1]
+            if (unit.all { it == unit.first() }) match.value else unit
+        }
+
     private fun finalize(raw: String): String {
-        var text = MediaTitle.clean(raw)
+        var text = dedupeRepeatedPhrases(MediaTitle.clean(raw))
         // meta description 常带站名尾巴：「…剧情简介-站名」「…在线观看」。
         for (stop in STOPS) {
             val cut = text.indexOf(stop)

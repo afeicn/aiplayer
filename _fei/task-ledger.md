@@ -195,3 +195,17 @@
 - 说明：用户此前报「还是失败」时，设备装的是 18:32 的 fe20b35 构建——既不含 ee8c4a6 的地址修复，也不含 5eb573a 的自愈。新代码在 19:10 与 19:17 才提交，19:22 才首次上机
 - 观察：Mac 上直连 booksru.net 的详情页/播放页已返回 Cloudflare 403「Just a moment」（19:24 实测），但 App 侧带 `cf_clearance` 预热与设备代理，解析正常通过。若哪天预热失效，自愈会停在「获取地址失败」占位，用户可点重试
 - 状态更新：2026-11-10 done
+
+### T-0015 · 竖屏播放页重排：标题置顶、播放区吃满中部、删重复信息、修进度条竖条与简介连排
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码）
+- 状态：in-progress
+- 范围：ui/VideoPlayer.kt（竖屏分支重排、自绘 SeekBar、简介显示前去重、去掉 nextEntryName 参数）、MainActivity.kt（去掉 nextEntryName 传参）、PlayerDisplayRules.kt / ViewModels.kt（`videoStageAspect` 与 `nextEntryName` 规则失去消费方，连同测试一并删）、VodBlurbParser.kt（`dedupeRepeatedPhrases`）、PreviewGalleryActivity.kt（debug 新增 `player-portrait` 竖屏截图入口）；测试 VodBlurbParserTest.kt、PlayerDisplayRulesTest.kt、PlaybackQueueRulesTest.kt
+- 依据：用户原话「图像太靠上了……1 把标题放上边 2 播放框至少做成 4:3……上下可以留一些黑色背景都没关系……整个界面做得协调一些」。现网截图逐条：视频贴状态栏零留白且 16:9 全宽只占屏高 1/4；「第1集 · 第1集」重复；进度条下「下一集：…」与标题一字不差；进度条紫色段右侧一根竖条（M3 Slider 默认「停止指示」画在手柄旁）；简介下约 40% 屏空白；简介里「电视剧」连排三遍
+- 方案要点：①页面结构改为 顶部常驻标题（作品名+第 N 集）→ 播放区 `weight(1f)` 吃满标题与详情之间全部空间（圆角黑框，PlayerView FIT：宽画幅上下黑边、竖幅左右黑边，不裁切不拉伸）→ 进度行 → 操作行 → 简介（高度按「页高−播放框最矮 4:3−固定区 270dp」封顶、内部滚动）——空白由播放区吸收，播放框在 9:16 视口恒不低于 4:3；②删「第1集 · 第1集」副标题块与「下一集：…」整行（信息都在标题区）；③竖屏进度条自绘（Canvas 轨道+圆手柄，点击/拖拽落点，手柄圆心与已播段端点严格重合），全屏浮层 Slider 未动；④`VodBlurbParser.dedupeRepeatedPhrases`：连续 ≥3 次的 2–8 字片段合并成一次（两遍叠写不动、单一字符长串不动），解析与显示两侧都过（旧落库简介不用重下）
+- 验证：2026-11-10 `./gradlew :app:assembleDebug :app:testDebugUnitTest --rerun-tasks` 退出码 0（全量 654 用例 0 失败、2 跳过；VodBlurbParserTest 新增 4 例）。模拟器（compat_api33，1080×2400）经 `PreviewGalleryActivity --es screen player-portrait` 前后对比截图：`/tmp/aiplayer-shots/before.png` / `after.png`。像素测量：播放框改前 1080×608（w/h 1.78，贴状态栏，占屏高 25.3%）→ 改后 974×1489（h/w 1.53，即高于 4:3 的下限，占屏高 62%；16:9 画面 974×548 居中，上下黑边各 ~470px，符合「留黑色背景都没关系」）；标题「庆余年 第二季 / 第 8 集」常驻页面顶部；进度条竖条消失、手柄贴合已播段端点；简介「古装剧电视剧电视剧电视剧」→「古装剧电视剧」；页底无大片空白
+- 未验证：真机交互（拖动 seek、切集、横屏手势回归）——用户自测；本任务未 adb 装机
+- 备注：T-0013（搜索标题混入评分/完结状态）仍 pending——播放页顶部标题沿用的是聚合卡作品名，脏名问题在源头不在本页。简介里「电视剧」若非相邻连排（分散在同一句）不做安全合并，避免误伤正文
+- 状态更新：2026-11-10 done（JVM 单测与模拟器截图均过；真机由用户自测）
