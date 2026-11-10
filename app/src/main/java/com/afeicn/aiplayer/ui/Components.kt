@@ -42,6 +42,8 @@ import coil3.network.httpHeaders
 import com.afeicn.aiplayer.AggregatedVod
 import com.afeicn.aiplayer.DownloadedSeries
 import com.afeicn.aiplayer.R
+import com.afeicn.aiplayer.SearchCardFacts
+import com.afeicn.aiplayer.SourceHit
 
 val cardShape = RoundedCornerShape(18.dp)
 val heroShape = RoundedCornerShape(26.dp)
@@ -134,7 +136,9 @@ fun CoverImage(url: String, description: String, modifier: Modifier = Modifier) 
 private fun CoverPlaceholder(modifier: Modifier = Modifier) {
     val palette = MaterialTheme.colorScheme
     Box(
-        modifier.fillMaxWidth()
+        // 两个方向都要填：卡片里的占位块走 matchParentSize，那给的是松约束，
+        // 只 fillMaxWidth 的话高度会退回图标自身大小，占位块缩成中间一小块。
+        modifier.fillMaxWidth().fillMaxHeight()
             .background(Brush.linearGradient(listOf(palette.surfaceVariant, palette.primaryContainer.copy(alpha = .55f)))),
         contentAlignment = Alignment.Center
     ) {
@@ -397,39 +401,124 @@ fun MiniSeriesCard(title: String, cover: String, subtitle: String, onClick: () -
     }
 }
 
-/** 搜索结果 / 推荐行：一张同名聚合卡。海报贴住卡片上、左、下三条边（出血式），文字在右。 */
+/**
+ * 搜索结果 / 推荐行：一张同名聚合卡。左边竖版海报，右边依次是标题、集数、年份地区、来源圆点。
+ *
+ * [onDownloadFrom] 非空才画来源圆点（只有搜索结果页能点圆直接按某个源下载，推荐位不画）。
+ */
 @Composable
-fun VodRow(vod: AggregatedVod, onClick: () -> Unit) {
+fun VodRow(
+    vod: AggregatedVod,
+    onClick: () -> Unit,
+    onDownloadFrom: ((SourceHit) -> Unit)? = null
+) {
     val palette = MaterialTheme.colorScheme
-    val subtitle = listOf(vod.year, vod.area, vod.remarks).filter { it.isNotBlank() }.joinToString(" · ")
+    val posterWidth = 84.dp
+    val posterHeight = 120.dp
+    val episodes = SearchCardFacts.episodeLabel(vod)
+    // remarks 已经拿去显示集数就不再重复一遍；「HD」「完结」这类不带集数的 remarks 照旧进元信息
+    val remarkAsMeta = vod.remarks.takeIf {
+        it.isNotBlank() && SearchCardFacts.remarkEpisodeLabel(vod).isBlank()
+    }.orEmpty()
+    val meta = listOf(vod.year, vod.area, remarkAsMeta).filter { it.isNotBlank() }.joinToString(" · ")
+    val sources = vod.hits.distinctBy { it.source.id }
+    val dotColors = sourceDotColors(sources)
+    // 海报固定 84×120dp（接近 2:3 竖版，Crop 只裁不拉伸），卡片高度取海报与文字列里较高的那个。
+    // 这里不能用 IntrinsicSize.Min，也不能 matchParentSize：Coil 的 AsyncImage 底层是
+    // SubcomposeLayout，被问内在尺寸会直接崩；matchParentSize 给的是松约束，
+    // 图会按自身比例缩放，贴不到卡片上下沿（都在模拟器上实测过）。
     Row(
-        Modifier.fillMaxWidth().clip(cardShape)
-            .background(palette.surface)
-            .clickable(onClick = onClick),
-        // 海报是最高元素、撑起卡片；文字列与「N 个源」胶囊都垂直居中，不再顶在上沿。
+        Modifier.fillMaxWidth().clip(cardShape).background(palette.surface)
+            .clickable(onClick = onClick)
+            .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 出血海报：64x84 小尺寸，卡片高度由它撑起、不被顶高；
-        // Crop 只显示海报上段，贴住上、左、下三条边不留空隙，圆角随卡片裁切。
         CoverImage(vod.pic, "${vod.name}海报",
-            Modifier.width(64.dp).height(84.dp).posterSharedElement(posterKey(vod.name)))
+            Modifier.width(posterWidth).height(posterHeight).clip(RoundedCornerShape(8.dp))
+                .posterSharedElement(posterKey(vod.name)))
         Column(
-            Modifier.weight(1f).padding(start = 12.dp, end = 8.dp),
+            Modifier.weight(1f).padding(start = 12.dp, end = 10.dp).padding(vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // 标题单行：保证文字列不会高过海报，海报始终贴住上下边。
+            // 长标题最多两行完整显示，不再截成一句半
             Text(vod.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, color = palette.onSurfaceVariant, fontSize = 12.sp, maxLines = 1)
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (episodes.isNotBlank()) {
+                Text(episodes, fontWeight = FontWeight.Medium, fontSize = 12.sp, color = palette.primary)
+            }
+            if (meta.isNotBlank()) {
+                Text(meta, color = palette.onSurfaceVariant, fontSize = 12.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (onDownloadFrom != null && sources.isNotEmpty()) {
+                // 一排来源圆点：源多到超出卡片宽度时这行自己横向滚，不挤压标题
+                Row(
+                    Modifier.padding(top = 2.dp).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    sources.forEachIndexed { i, hit -> SourceDot(hit, dotColors[i], onDownloadFrom) }
+                }
             }
         }
-        Box(Modifier.padding(end = 12.dp), contentAlignment = Alignment.Center) {
-            Surface(color = palette.primaryContainer, shape = CircleShape) {
-                Text("${vod.sourceCount} 个源", color = palette.primary, fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp))
+        if (onDownloadFrom == null) {
+            Box(Modifier.padding(end = 12.dp), contentAlignment = Alignment.Center) {
+                Surface(color = palette.primaryContainer, shape = CircleShape) {
+                    Text("${vod.sourceCount} 个源", color = palette.primary, fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp))
+                }
             }
         }
+    }
+}
+
+/**
+ * 一个命中源：实心圆 = 这个源直接带线路，点一下就能入队；描边圆 = 只有详情页，
+ * 点了要先抓集数再入队。整块（圆 + 源名）都是点击区，高度 44dp。
+ */
+@Composable
+private fun SourceDot(hit: SourceHit, color: Color, onDownloadFrom: (SourceHit) -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    val direct = hit.item.playGroups.isNotEmpty()
+    Row(
+        Modifier.height(44.dp).clip(RoundedCornerShape(12.dp))
+            .clickable { onDownloadFrom(hit) }
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            Modifier.size(14.dp).clip(CircleShape)
+                .background(if (direct) color else Color.Transparent)
+                .border(BorderStroke(2.dp, color), CircleShape)
+        )
+        Text(
+            hit.source.name.ifBlank { hit.source.id },
+            fontSize = 12.sp, color = palette.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 96.dp)
+        )
+    }
+}
+
+/** 圆点配色表：都是深色卡片上能看清的中亮度色，相邻两个色相离得远。 */
+private val SOURCE_DOT_COLORS = listOf(
+    Color(0xFF4C9AFF), Color(0xFFFF7A5A), Color(0xFF3FC77F), Color(0xFFF2B84B),
+    Color(0xFFB07CFF), Color(0xFF2FC6C6), Color(0xFFFF5C8A), Color(0xFF8FA0FF)
+)
+
+/**
+ * 按源 id 稳定取色：同一个源在不同卡片上颜色一致，不随刷新变。
+ * 同一张卡里两个源撞上同一色位就顺延到下一格，保证一排圆点彼此分得开（源多于色位数时才会重复）。
+ */
+private fun sourceDotColors(sources: List<SourceHit>): List<Color> {
+    val slots = SOURCE_DOT_COLORS.size
+    val used = mutableSetOf<Int>()
+    return sources.map { hit ->
+        var slot = (((hit.source.id.hashCode() % slots) + slots) % slots)
+        while (slot in used && used.size < slots) slot = (slot + 1) % slots
+        used += slot
+        SOURCE_DOT_COLORS[slot]
     }
 }
 

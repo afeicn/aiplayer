@@ -40,6 +40,8 @@ import com.afeicn.aiplayer.MediaKind
 import com.afeicn.aiplayer.OnlineVideoSource
 import com.afeicn.aiplayer.PlayerEngine
 import com.afeicn.aiplayer.PlayerViewModel
+import com.afeicn.aiplayer.SearchHistoryEntry
+import com.afeicn.aiplayer.SearchUiState
 import com.afeicn.aiplayer.SourceHit
 import com.afeicn.aiplayer.VodItem
 import com.afeicn.aiplayer.VodPlayGroup
@@ -137,17 +139,27 @@ private fun GalleryScreen(
 
         "discover" -> SoftPage {
             DiscoverScreen(previewSearchState, query = "三体", onQuery = {}, onSearch = {},
-                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {}, onSources = {})
+                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
+                onDownloadResult = { _, _ -> }, onSources = {})
+        }
+
+        // 搜索结果卡片信息量核对：有海报 / 无海报占位、长标题两行、集数两种来源、缺数据时整行不出现
+        "discover-cards" -> SoftPage {
+            DiscoverScreen(demoCardSearchState(), query = "庆余年", onQuery = {}, onSearch = {},
+                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
+                onDownloadResult = { _, _ -> }, onSources = {})
         }
 
         "discover-intro" -> SoftPage {
             DiscoverScreen(previewIntroState, query = "", onQuery = {}, onSearch = {},
-                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {}, onSources = {})
+                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
+                onDownloadResult = { _, _ -> }, onSources = {})
         }
 
         "discover-empty" -> SoftPage {
             DiscoverScreen(previewNoResultState, query = "一个没有的关键词", onQuery = {}, onSearch = {},
-                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {}, onSources = {})
+                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
+                onDownloadResult = { _, _ -> }, onSources = {})
         }
 
         "detail" -> DetailScreen(previewSeries("三体", 6),
@@ -245,6 +257,55 @@ private fun GalleryScreen(
             Text("未知页面：$screen", modifier = Modifier.align(Alignment.Center))
         }
     }
+}
+
+/**
+ * 搜索结果卡片截图专用（仅 debug 源）：三张卡覆盖海报/标题/集数/圆点四种组合，
+ * 第三张刻意把海报、年份、集数、线路全留空，用来看缺数据时是否降级显示。
+ * 海报读模拟器应用目录下的本地图片，不依赖图床。
+ */
+private fun demoCardSearchState(): SearchUiState {
+    fun hit(sourceId: String, sourceName: String, remarks: String, episodes: Int, detailUrl: String = "") =
+        SourceHit(
+            OnlineVideoSource(id = sourceId, name = sourceName, base = "https://example.invalid"),
+            VodItem(
+                vodName = "卡片", vodRemarks = remarks,
+                playGroups = if (episodes > 0) {
+                    listOf(VodPlayGroup("正片", (1..episodes).map {
+                        VodPlayLine("第${it}集", "https://example.invalid/play/$it")
+                    }))
+                } else emptyList()
+            ),
+            detailUrl
+        )
+    return SearchUiState(
+        history = listOf(SearchHistoryEntry("庆余年", 0L)),
+        results = listOf(
+            AggregatedVod(
+                name = "庆余年 第二季",
+                pic = "file:///data/user/0/com.afeicn.aiplayer/files/p_a.png",
+                year = "2024", area = "大陆", remarks = "更新至24集",
+                hits = listOf(
+                    hit("src-a", "极速源", "更新至24集", 24),
+                    hit("src-b", "蓝光源", "全24集", 24),
+                    hit("src-c", "备用源", "更新至22集", 22),
+                    hit("src-d", "网页源", "更新至24集", 0, "https://example.invalid/vod/9527")
+                )
+            ),
+            AggregatedVod(
+                // 长标题：核对两行完整显示，不被截成一句半
+                name = "显微镜下的大明事件簿第一季加长完整版",
+                pic = "file:///data/user/0/com.afeicn.aiplayer/files/p_b.png",
+                year = "2023", area = "大陆", remarks = "HD",
+                hits = listOf(hit("src-a", "极速源", "HD", 12), hit("src-e", "云播源", "HD", 0))
+            ),
+            AggregatedVod(
+                // 海报、年份、地区、remarks、线路全缺：只剩标题 + 一个描边圆点
+                name = "未知剧集", pic = "", year = "", area = "", remarks = "",
+                hits = listOf(hit("src-f", "只有一个详情页的源", "", 0, "https://example.invalid/vod/1"))
+            )
+        )
+    )
 }
 
 /**

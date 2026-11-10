@@ -227,3 +227,21 @@
 - 未验证：真机交互（点格子切集、倍速档切换、面板拖动翻页）——用户自测；本任务未 adb 装机。画廊里的 42 集与「第 8 集」都是截图假数据，不碰生产数据
 - 备注：`EpisodeSheet` 是详情页与播放页共用的面板，本次高亮与初始分页都按 `playingEpisode` 分流，详情页那条路径值恒为 0、行为不变
 - 状态更新：2026-11-10 done
+
+### T-0017 · 搜索结果卡片补信息量（海报 / 标题 / 集数 / 来源圆点），点圆点按那一个源直接下载
+
+- 提出：2026-11-10
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码 + 模拟器截图与 uiautomator 取证）
+- 状态：done
+- 范围：OnlineVideo.kt（新增 `SearchCardFacts`：集数文案与缺数据降级）、ui/Components.kt（`VodRow` 重排、新增 `SourceDot` 与 `sourceDotColors`、`CoverPlaceholder` 补 `fillMaxHeight`）、ui/Screens.kt（`DiscoverScreen` 新增 `onDownloadResult`，结果列表接线；推荐位不接）、ViewModels.kt（`load(vod, pinnedHit)` 钉源、新增 `enqueueWhole`）、MainActivity.kt（结果卡圆点 → `sheetVm.enqueueWhole` + snackbar 反馈）、ScreenPreviews.kt / PreviewGalleryActivity.kt（debug：`discover-cards` 截图页与三张对照卡）；测试新增 SearchCardFactsTest.kt
+- 依据：用户原话「这个搜索结果页面卡片上呈现的信息太少了，看不出来。你把搜索出来的标题、集数、海报、几个圆都呈现出来，点击之后能选一个圆去下载」
+- 语义澄清（先读代码再动）：改前代码里**没有任何圆点**——搜索结果卡右侧只有一个「N 个源」计数胶囊（`vod.sourceCount`）。可呈现的真实语义只有 `vod.hits`（按 `source.id` 去重）=「这部剧被哪些订阅源命中」；`VodPlayGroup / VodPlayLine` 是详情页里的另一层概念，不拿来当圆点。圆点因此按「命中源」实现：实心 = 该源在搜索结果里已带线路（`hit.item.playGroups` 非空，点了直接入队），描边 = 该源只给了详情页（`detailUrl`，点了要先抓集数再入队）。没发明新概念
+- 方案要点：①卡片 = 左海报（84×120dp，`ContentScale.Crop` 只裁不拉伸；`pic` 为空或图床失败退回 `CoverPlaceholder`）+ 右侧依次标题（最多两行 + Ellipsis）、集数、`年份 · 地区 · remarks`、来源圆点行；②集数文案 `SearchCardFacts.episodeLabel`：先看聚合 remarks 与各源 `vodRemarks`（清洗「第」「空格」后按「更新至 / 全 / 共 + N 集」补空格，话术不是这三种就照源原文显示、不替它编话术），没有就退回该源条数最多的那条线路（「共 N 集」），两头都没有返回空串、整行不出现；remarks 被拿去当集数就不再进元信息行；③圆点配色按 `source.id` 稳定取 8 色表，同一张卡撞色就顺延下一格（改前用 hsl 哈希，实测三个源都成洋红、分不开）；整块（圆 + 源名）`height(44.dp)` 可点，源名超 96dp 省略；源多到超出卡宽时这行 `horizontalScroll` 自己滚，不挤标题；④点卡片本体仍走 `onOpenResult`（未改），点圆点是嵌套 `clickable`、只触发自己；⑤下载链路：圆点 → `sheetVm.load(vod, pinnedHit = hit)`（只用这一个源：带线路走原有直链分支，没线路就抓它自己的详情页）→ 等 `state` 落定（`!loading && (episodes 非空 || error)`）→ `download(剧名, 全部集号)`（复用选集面板那条 `EpisodeDownloadRules.partition` + `OfflineDownloadManager.enqueue` / `enqueueRangeResolving`）→ 文案回 snackbar「《剧名》「源名」：已提交 N 集下载 / 已提交 N 集，正在获取下载地址 / 所选的集都已在下载体系里 / 错误原因」；详情页型源额外先给「《剧名》正在按「源名」取集数…」；⑥`VodRow` 不用 `IntrinsicSize.Min`：Coil 的 `SubcomposeAsyncImage` 底层是 SubcomposeLayout，被问内在尺寸直接崩（模拟器 FATAL `IllegalStateException: Asking for intrinsic measurements of SubcomposeLayout layouts is not supported`）；海报也不用 `matchParentSize`（松约束，图按自身比例缩放、贴不到卡片上下沿，实测 216×330px 缩在卡里），最终固定 84×120dp，卡片高度取海报与文字列里较高的那个
+- 验证：2026-11-10 `./gradlew :app:assembleDebug :app:testDebugUnitTest --rerun-tasks` 退出码 0（全量 662 用例 0 失败、2 跳过；新增 `SearchCardFactsTest` 8 例：三种话术补空格、「第8集」「 更新至 8 集 」「完结24集」的清洗与照原文、「HD / 完结 / 空」不算集数、多源里任一个带集数就取到、只有聚合 remarks 也能出集数、remarks 优先于线路条数、多线路组取条数最多的一组、两头都缺返回空串）。模拟器 compat_api33（1080×2400，density 420）三张取证：
+  - `search_cards_demo.png`（debug 画廊 `--es screen discover-cards`，三张对照卡）：海报像素实测内容区横竖同比例 0.55 缩放（原图条距 60px → 33px、条高 20px → 11px），只裁不拉伸；卡1「更新至 24 集」来自 remarks，卡2「共 12 集」来自线路条数（remarks 是「HD」）、卡3 海报 / 年份 / 地区 / remarks / 线路全缺 → 只剩标题 + 一个描边圆点，没有出现假的「共 0 集」；长标题「显微镜下的大明事件簿第一季加长完整版」两行完整显示；四个圆点配色 蓝 / 橙 / 绿 / 描边黄
+  - `search_cards_real_source.png`（模拟器真实搜索，唯一订阅源 booksru.net、HTML 型，78 条结果）：海报全是占位块（列表页不返回图）、集数行不出现（remarks 为空），一个描边圆点标「booksru.net」——不崩、不编数据。该源把评分 / 集数 / 分类并进了标题（「1.0 全81集 … 年代穿越」），属 T-0013 的脏名范围，本次不按标题反推集数
+  - `search_cards_dot_toast.png`：点第 1 张卡的圆点（点 x=370，落在标签起点 x0=398 左侧的圆上，证明整块可点而非只有文字）→ snackbar 实测文案「《…》正在按「booksru.net」取集数…」；圆点点击区 `height(44.dp)` = 115px（标签文字本身只有 63px 高）
+- 未验证：真实源「取完集数后入队」那半段没跑完就 force-stop 了——booksru 要过 Cloudflare（约 17 秒），跑完会给源站压 80 多个下载任务。后半段文案与选集面板的下载按钮是同一条 `download()`，那条链路在 T-0012 / T-0014 的 booksru 下载实测里已过。真机交互（点卡进详情、点圆下载、圆点行横滚）由用户自测；本任务只在无头模拟器上装过
+- 备注：推荐位（`recommendationItems`）仍调 `VodRow(vod, onClick)`，`onDownloadFrom = null` → 不画圆点、保留原「N 个源」胶囊；`load(vod, pinnedHit)` 的钉源分支只在点圆时传入，选集面板原有 `load(vod)` 行为不变
+- 状态更新：2026-11-10 done（662 单测 0 失败；debug 对照卡 + 真实搜索卡 + 真实 snackbar 三张取证）

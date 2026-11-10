@@ -140,7 +140,8 @@ fun DiscoverScreenPreview() {
     AIPlayerTheme {
         SoftPage {
             DiscoverScreen(previewSearchState, query = "三体", onQuery = {}, onSearch = {},
-                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {}, onSources = {})
+                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
+                onDownloadResult = { _, _ -> }, onSources = {})
         }
     }
 }
@@ -151,7 +152,8 @@ fun DiscoverIntroPreview() {
     AIPlayerTheme {
         SoftPage {
             DiscoverScreen(previewIntroState, query = "", onQuery = {}, onSearch = {},
-                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {}, onSources = {})
+                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
+                onDownloadResult = { _, _ -> }, onSources = {})
         }
     }
 }
@@ -162,7 +164,8 @@ fun DiscoverNoResultPreview() {
     AIPlayerTheme {
         SoftPage {
             DiscoverScreen(previewNoResultState, query = "一个没有的关键词", onQuery = {}, onSearch = {},
-                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {}, onSources = {})
+                onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
+                onDownloadResult = { _, _ -> }, onSources = {})
         }
     }
 }

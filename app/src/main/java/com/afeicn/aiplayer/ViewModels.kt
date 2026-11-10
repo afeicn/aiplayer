@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -269,8 +270,11 @@ class EpisodeSheetViewModel : ViewModel() {
     /** 这部剧的海报 URL（搜索结果或详情页提取）：下载记录落库时带上，「已下载」卡才有图。 */
     private var sheetCover: String = ""
 
-    /** 在线搜索结果卡：有线路走直链，否则抓第一个详情页。 */
-    fun load(vod: AggregatedVod) {
+    /**
+     * 在线搜索结果卡：有线路走直链，否则抓第一个详情页。
+     * 传 [pinnedHit] 就只用这一个源（结果卡上点来源圆点时），其它源不参与装载。
+     */
+    fun load(vod: AggregatedVod, pinnedHit: SourceHit? = null) {
         sheetCover = vod.pic
         if (vod.pic.isNotBlank()) {
             // 搜索结果带图：顺手把「最近浏览」里同名作品的空封面补上。
@@ -280,8 +284,9 @@ class EpisodeSheetViewModel : ViewModel() {
                 OfflineDownloadManager.backfillCover(AppContainer.appContext, vod.name, vod.pic)
             }
         }
-        val hit = vod.hits.firstOrNull { it.item.playGroups.isNotEmpty() }
-        if (hit != null) {
+        // 钉了源就只看这一条：带线路走直链，没线路就落到下面抓它自己的详情页
+        val hit = pinnedHit ?: vod.hits.firstOrNull { it.item.playGroups.isNotEmpty() }
+        if (hit != null && hit.item.playGroups.isNotEmpty()) {
             val group = hit.item.playGroups.first()
             directSource = hit.source
             directLines = group.lines
@@ -299,12 +304,35 @@ class EpisodeSheetViewModel : ViewModel() {
             )
             return
         }
-        val detailUrl = vod.detailUrls.firstOrNull()
+        val detailUrl = pinnedHit?.detailUrl?.takeIf { it.isNotBlank() } ?: vod.detailUrls.firstOrNull()
         if (detailUrl == null) {
-            _state.value = EpisodeSheetUiState(title = vod.name, error = "这个结果没有可播线路，也没有详情页，换一个源试试")
+            _state.value = EpisodeSheetUiState(
+                title = vod.name,
+                error = if (pinnedHit != null)
+                    "「${pinnedHit.source.name.ifBlank { pinnedHit.source.id }}」这个源既没有线路也没有详情页，换一个源试试"
+                else "这个结果没有可播线路，也没有详情页，换一个源试试"
+            )
             return
         }
-        loadDetail(vod.name, detailUrl, vod.hits.first().source)
+        loadDetail(vod.name, detailUrl, pinnedHit?.source ?: vod.hits.first().source)
+    }
+
+    /**
+     * 结果卡上点来源圆点：按这一个源装载，拿到集数就把整部入队，不打开面板。
+     * 走的是面板里同一条下载链路（直链入队 / 详情页占位解析入队），
+     * [onNotice] 回的就是下载那边原有的反馈文案。
+     */
+    fun enqueueWhole(vod: AggregatedVod, hit: SourceHit, onNotice: (String) -> Unit) {
+        load(vod, hit)
+        viewModelScope.launch {
+            val settled = state.first { !it.loading && (it.episodes.isNotEmpty() || it.error != null) }
+            if (settled.episodes.isEmpty()) {
+                onNotice(settled.error ?: "这个源没抓到集数，换一个源试试")
+                return@launch
+            }
+            download(vod.name, settled.episodes.map { it.index }.toSet())
+            onNotice(_state.value.notice ?: "已提交 ${settled.episodes.size} 集下载")
+        }
     }
 
     /** 离线剧「继续下载」：先定位详情页（老数据按剧名+站点兜底搜索），再抓集数。 */

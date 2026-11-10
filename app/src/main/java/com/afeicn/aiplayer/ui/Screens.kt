@@ -229,6 +229,8 @@ fun DiscoverScreen(
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpenResult: (AggregatedVod) -> Unit,
+    // 卡片上的来源圆点：按点中的那个源直接下载（推荐位不走这条，卡片不画圆点）
+    onDownloadResult: (AggregatedVod, SourceHit) -> Unit,
     onSources: () -> Unit
 ) {
     val focus = LocalFocusManager.current
@@ -446,7 +448,11 @@ fun DiscoverScreen(
                 items(state.results) { vod ->
                     // 不往搜索框写全名：「三体[第一季全]」这类带标记全名在源上常搜不到，
                     // 返回时发现页会停在「query 非空但从没搜过」的假空态，像是订阅源搜不动了。
-                    VodRow(vod, onClick = { onOpenResult(vod) })
+                    VodRow(
+                        vod,
+                        onClick = { onOpenResult(vod) },
+                        onDownloadFrom = { hit -> onDownloadResult(vod, hit) }
+                    )
                 }
             }
         }

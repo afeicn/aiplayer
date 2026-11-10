@@ -84,6 +84,43 @@ fun SearchResultItem.toVodItem(): VodItem = VodItem(
     playGroups = emptyList()
 )
 
+/**
+ * 搜索结果卡片上的集数文案。先取源自己标的 remarks（「更新至24集」「全40集」这类），
+ * remarks 里没有集数就退回该源实际的线路条数（「共 N 集」）；两头都没有就返回空串，
+ * 卡片这一行整个不出现——缺数据不显示假的「共 0 集」。
+ */
+object SearchCardFacts {
+    private val REMARK_EPISODES = Regex("(更新至|全|共)?(\\d+)集")
+
+    /** remarks 里带的集数文案（「更新至24集」→「更新至 24 集」）；没有则空串。 */
+    fun remarkEpisodeLabel(vod: AggregatedVod): String {
+        // 聚合字段的 remarks 就是各源 remarks 的第一个非空值，这里把它排在前面，
+        // 让「只有聚合 remarks、hits 里没带」的卡片（推荐位读持久化数据）也能出集数。
+        val remark = (sequenceOf(vod.remarks) + vod.hits.asSequence().map { it.item.vodRemarks })
+            .map { it.trim().replace("第", "").replace(" ", "") }
+            .firstOrNull { REMARK_EPISODES.containsMatchIn(it) } ?: return ""
+        val match = REMARK_EPISODES.find(remark)!!
+        val count = match.groupValues[2]
+        return when (match.groupValues[1]) {
+            "更新至" -> "更新至 $count 集"
+            "全" -> "全 $count 集"
+            "共" -> "共 $count 集"
+            // 只写「24集」，或集数前后还有别的字（「完结24集」），照原文显示，不替源编话术
+            else -> remark
+        }
+    }
+
+    /** 卡片上的集数文案：remarks 优先，其次该源实际线路条数；两头都没有返回空串。 */
+    fun episodeLabel(vod: AggregatedVod): String {
+        val fromRemark = remarkEpisodeLabel(vod)
+        if (fromRemark.isNotBlank()) return fromRemark
+        val lines = vod.hits.maxOfOrNull { hit ->
+            hit.item.playGroups.maxOfOrNull { it.lines.size } ?: 0
+        } ?: 0
+        return if (lines > 0) "共 $lines 集" else ""
+    }
+}
+
 object MacCmsParser {
 
     /**

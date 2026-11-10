@@ -606,6 +606,18 @@ private fun PlayerApp(activity: MainActivity) {
                 onRemoveHistory = { searchVm.removeHistory(it) },
                 onClearHistory = { searchVm.clearHistory() },
                 onOpenResult = { vod -> openDetails(DetailTarget.Online(vod)) },
+                // 卡片上点来源圆点：按这个源把整部提交下载，反馈里说清是哪个源、提交了几集
+                onDownloadResult = { vod, hit ->
+                    val sourceName = hit.source.name.ifBlank { hit.source.id }
+                    // 只有需要先抓详情页的源才会等上一阵，先给一句进行中的提示；
+                    // 直链源是同步入队，直接等结果那条就够了
+                    if (hit.item.playGroups.isEmpty()) {
+                        scope.launch { snackbar.showSnackbar("《${vod.name}》正在按「$sourceName」取集数…") }
+                    }
+                    sheetVm.enqueueWhole(vod, hit) { notice ->
+                        scope.launch { snackbar.showSnackbar("《${vod.name}》「$sourceName」：$notice") }
+                    }
+                },
                 onSources = { page = Page.SOURCES }
             )
             Page.DETAIL -> when (val target = detailTarget) {
