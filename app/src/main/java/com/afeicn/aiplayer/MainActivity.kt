@@ -679,11 +679,7 @@ private fun PlayerApp(activity: MainActivity) {
                                 }
                             }
                         },
-                        onSelectEpisodes = { openSheet(SheetTarget.Continue(target.series), EpisodeSheetMode.DOWNLOAD) },
-                        onDeleteSeries = {
-                            pendingEpisodeDelete = target.series.episodes.map { it.id } to
-                                OfflineDownloadRules.formatBytes(target.series.episodes.sumOf { it.sizeBytes })
-                        }
+                        onSelectEpisodes = { openSheet(SheetTarget.Continue(target.series), EpisodeSheetMode.DOWNLOAD) }
                     )
                 }
                 null -> page = Page.HOME

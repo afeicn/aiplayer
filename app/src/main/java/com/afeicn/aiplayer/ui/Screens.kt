@@ -583,9 +583,7 @@ fun DetailScreen(
     // 正在联网解析播放地址的集号（null = 没有）：该格显示转圈。
     resolvingEpisode: Int? = null,
     // 点没下载的集：联网解析后直接播（队列只有这一集）。
-    onEpisodeOnline: (EpisodeLink) -> Unit = {},
-    // 「删除整部」入口（null = 不提供）：确认后一次删掉这部剧的全部离线缓存。
-    onDeleteSeries: (() -> Unit)? = null
+    onEpisodeOnline: (EpisodeLink) -> Unit = {}
 ) {
     // 简介：优先读下载记录落库的 blurb（下载/自愈时提取）；没有才凭详情页地址懒抓一次，失败/为空整块不出现。
     var blurb by remember(series.title) { mutableStateOf(series.blurb) }
@@ -613,19 +611,6 @@ fun DetailScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryPill("继续播放", Icons.Default.PlayArrow, onPlay, Modifier.weight(1f))
                     SecondaryPill(ContinueDownloadRules.LABEL, Icons.Default.FileDownload, onSelectEpisodes, Modifier.weight(1f))
-                }
-                onDeleteSeries?.let {
-                    // 追完的剧在这一次删整部，不用去下载管理逐集点垃圾桶。
-                    TextButton(onClick = it) {
-                        Icon(Icons.Default.DeleteOutline, null, Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "删除整部（${series.episodes.size} 集 · " +
-                                "${OfflineDownloadRules.formatBytes(series.episodes.sumOf { it.sizeBytes })}）",
-                            fontSize = 13.sp, color = MaterialTheme.colorScheme.error
-                        )
-                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {

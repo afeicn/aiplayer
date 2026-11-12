@@ -180,6 +180,7 @@
 - 备注：先不动，等用户确认要不要修、以及清洗放在抽取端还是比对端
 - 状态更新：2026-11-12 done（用户回「一起修」，清洗放在比对端：`MediaTitle.seriesKey` 先剥评分前缀/集数完结状态/类型标签，`OfflineLibrary.sameTitle` 改用它，`sameSeries` / `episodeStatuses` / `downloadedEpisodeNumbers` 经 `sameTitle` 一并生效。评分正则要求带小数点，避免吃掉《1917》《2012》这类数字片名；纯噪声标题返回空串而不是退回打分词。验证：`./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，738 用例 0 失败 2 跳过（新增 `MediaTitleTest.seriesKey_剥掉评分集数状态与类型标签`、`OfflineLibraryTest.sameTitle_搜索页标题带评分与完结状态也能匹配详情页剧名`、`OfflineLibraryTest.episodeStatuses_脏标题也能认出已下载集`））
 - 未验证：真机详情页选集角标——本轮 adb 只有模拟器 `sdk_gphone64_arm64`，用户手机未连接；模拟器上 `offline_downloads.xml` 只剩 `schema_version`，没有《把黑夜点燃》12 条记录可用来复现，需手机连上后装本包再开详情页确认
+- 真机验证（2026-11-12，用户手机 25019PNF3C / 无线 adb）：装本包后进《把黑夜点燃》详情页，头部「已下载 12 / 共 13 集」，网格 1–12 全部带勾、未下载的 120 不带勾，与库里的 12 条记录一致。注意记录在本次启动时已被 T-0018 的收尾整理改名为「把黑夜点燃 悬疑剧 第N集」——`seriesKey` 同时剥掉「悬疑剧」和「第N集」才对齐得到「把黑夜点燃」，比原测试用例的脏标题更强一档
 
 ### T-0014 · 已落库的坏地址记录由 App 自己回原页重新解析，不再要求用户手动删记录
 
@@ -331,3 +332,15 @@
 - 未验证：`MiniSeriesCard`（首页横滑小卡）的海报右两角仍是直角，本次按要求只改搜索结果卡；占位底图在 720×1260 用于 945px 宽的首页大卡是 1.3 倍放大，肉眼没看出颗粒，没做像素级对比。
 - 备注：①占位底图 720×1260（0.571）与卡片海报位 84×~148dp（0.57）几乎同比例，Crop 基本不裁；②`cardHeight` 初值 120dp，首帧测完文字列再校正一次——行高本来就由较高的那一栏决定，所以卡片不会跳一下；③资源用 `drawable-nodpi` 而不是 `drawable-xxhdpi`：显示尺寸全靠修饰符给，nodpi 不参与密度缩放，与既有三张 empty-state 一致。
 - 状态更新：2026-11-10 done（735 单测 0 失败；海报贴左 + 圆角切齐、占位底图 732K→16K）
+
+### T-0021 · 已下载剧集详情页去掉「删除整部」按钮
+
+- 提出：2026-11-12
+- 环节：实现 / 验证
+- 负责：实现（bmad-build 口径），验证 fei_verify 口径（gradle 单测退出码 + 真机详情页截图）
+- 状态：done
+- 范围：ui/Screens.kt（`DetailScreen` 删 `onDeleteSeries` 参数与对应的 `TextButton` 块）、MainActivity.kt（离线详情页调用处删 `onDeleteSeries` 实参）
+- 依据：用户原话「剧集的详情页，不要弄个删除全剧的按钮，这个太sb了」
+- 验证：`./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，738 用例 0 失败 2 跳过；真机装上后离线详情页只剩「继续播放 / 继续下载 / 剧集网格」，无删除入口
+- 未验证：下载管理页分组头上的删除图标保留（用户说的是详情页），没有单独截图核对
+- 备注：`OfflineDownloadRules.formatBytes` 与 `Icons.Default.DeleteOutline` 在下载管理页仍在用，未产生无用导入
