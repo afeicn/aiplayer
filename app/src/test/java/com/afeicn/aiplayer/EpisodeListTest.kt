@@ -129,6 +129,40 @@ class EpisodeListTest {
     }
 
     @Test
+    fun hotListLinksOfOtherDramasAreNotEpisodes() {
+        // 真实站点（booksru）形状：播放页是 /play/<影片id>/<线路>/<集>.html，
+        // 页面底部热播榜里别的剧的链接文字带「第120集」，同域名又被兜底捞进来。
+        val html = """
+            <a href="/play/810179235/6/1.html">第1集</a>
+            <a href="/play/810179235/6/2.html">第2集</a>
+            <a href="/play/810179235/6/3.html">第3集</a>
+            <a href="/play/810179235/6/4.html">第4集</a>
+            <a href="/play/810179235/6/5.html">第5集</a>
+            <a href="/play/810179235/6/6.html">第6集</a>
+            <a href="/play/810179235/6/7.html">第7集</a>
+            <a href="/play/810179235/6/8.html">第8集</a>
+            <a href="/play/810179235/6/9.html">第9集</a>
+            <a href="/play/810179235/6/10.html">第10集</a>
+            <a href="/play/810179235/6/11.html">第11集</a>
+            <a href="/play/810179235/6/12.html">第12集</a>
+            <a class="on" href="/t/1963949.html" title="沧元图第120集免费播放">沧元图第120集免费播放</a>
+            <a href="/video/81019093.html">8.0 云襄传 第36集完结</a>
+        """.trimIndent()
+
+        val episodes = EpisodeListParser.extract(html, "https://www.booksru.net/video/810179235.html")
+
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12), episodes.map { it.index })
+    }
+
+    @Test
+    fun vodIdOfReadsTrailingNumberFromDetailUrl() {
+        assertEquals("810179235", EpisodeListParser.vodIdOf("https://www.booksru.net/video/810179235.html"))
+        assertEquals("12345", EpisodeListParser.vodIdOf("https://site.com/voddetail/12345.html"))
+        assertEquals(null, EpisodeListParser.vodIdOf("https://site.com/index.html"))
+        assertEquals(null, EpisodeListParser.vodIdOf("https://site.com/"))
+    }
+
+    @Test
     fun voddetailLinksAreNotTreatedAsEpisodes() {
         val html = """
             <a href="/voddetail/29804.html">璀璨之城</a>

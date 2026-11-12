@@ -91,6 +91,8 @@ object EpisodeListParser {
     private val TRAILING_DIGITS = Regex("""0*([0-9]+)$""")
     /** 路径/查询形状比对用：连续数字统一换成占位符。 */
     private val DIGITS_RUN = Regex("""[0-9]+""")
+    /** 详情页地址最后一段的扩展名（`810179235.html` → `810179235`）。 */
+    private val HTML_EXT = Regex("""\.html?$""", RegexOption.IGNORE_CASE)
 
     private val STATIC_EXTS = setOf(
         "css", "js", "mjs", "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "avif",
@@ -133,7 +135,7 @@ object EpisodeListParser {
         val empire = extractFromPlaylistContainer(html, pageUrl)
         if (empire.isNotEmpty()) return finalize(empire)
         val mac = extractMacCms(html, pageUrl)
-        if (mac.isNotEmpty()) return finalize(mac)
+        if (mac.isNotEmpty()) return finalize(keepSameVod(mac, pageUrl))
         return finalize(extractGeneric(html, pageUrl))
     }
 
@@ -170,7 +172,27 @@ object EpisodeListParser {
             if (index == null) return@mapNotNull null
             RawEpisode(name, abs, index)
         }.toList()
-        return dropOtherTitles(candidates, pageUrl)
+        return dropOtherTitles(keepSameVod(candidates, pageUrl), pageUrl)
+    }
+
+    /** 详情页路径末尾的影片 id（`/video/810179235.html`、`/voddetail/12345.html`）；纯数字且不短于 3 位才算。 */
+    fun vodIdOf(pageUrl: String): String? {
+        val last = pageUrl.substringBefore('?').substringBefore('#')
+            .trimEnd('/').substringAfterLast('/')
+            .replace(HTML_EXT, "")
+        return last.takeIf { it.length >= 3 && it.all { c -> c.isDigit() } }
+    }
+
+    /**
+     * 热播榜、相关推荐里别的剧的链接文字同样带「第120集」，会被兜底当成集数混进剧集列表。
+     * 详情页地址带影片 id、且播放入口里含该 id 的够 [MIN_EPISODES_FOR_LIST] 条时，只留这些
+     * （同一部剧的播放地址，`/play/<id>/…`、`/vodplay/<id>-…`）；不够就保持原样，不乱砍。
+     */
+    private fun keepSameVod(candidates: List<RawEpisode>, pageUrl: String): List<RawEpisode> {
+        val id = vodIdOf(pageUrl) ?: return candidates
+        val own = Regex("""/0*$id(?:[/.-]|$)""")
+        val hit = candidates.filter { own.containsMatchIn(it.url.substringBefore('?')) }
+        return if (hit.size >= MIN_EPISODES_FOR_LIST) hit else candidates
     }
 
     /**
