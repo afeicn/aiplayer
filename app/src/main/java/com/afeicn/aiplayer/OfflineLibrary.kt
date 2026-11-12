@@ -307,8 +307,10 @@ object OfflineLibrary {
      * 不剥标记会让选集网格认不出已下载集。
      */
     fun sameTitle(a: String, b: String): Boolean {
-        val left = MediaTitle.normalize(MediaTitle.core(a))
-        val right = MediaTitle.normalize(MediaTitle.core(b))
+        // 搜索页给的标题常带评分、集数状态和类型标签（`9.0 第12集已完结 把黑夜点燃 悬疑剧`），
+        // seriesKey 把这些噪声剥掉后与详情页的干净剧名对齐；否则已下载角标整片不显示。
+        val left = MediaTitle.seriesKey(a)
+        val right = MediaTitle.seriesKey(b)
         return left.isNotEmpty() && left == right
     }
 }

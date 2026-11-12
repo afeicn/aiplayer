@@ -178,6 +178,8 @@
 - 验证：（未跑）
 - 未验证：（未列）
 - 备注：先不动，等用户确认要不要修、以及清洗放在抽取端还是比对端
+- 状态更新：2026-11-12 done（用户回「一起修」，清洗放在比对端：`MediaTitle.seriesKey` 先剥评分前缀/集数完结状态/类型标签，`OfflineLibrary.sameTitle` 改用它，`sameSeries` / `episodeStatuses` / `downloadedEpisodeNumbers` 经 `sameTitle` 一并生效。评分正则要求带小数点，避免吃掉《1917》《2012》这类数字片名；纯噪声标题返回空串而不是退回打分词。验证：`./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，738 用例 0 失败 2 跳过（新增 `MediaTitleTest.seriesKey_剥掉评分集数状态与类型标签`、`OfflineLibraryTest.sameTitle_搜索页标题带评分与完结状态也能匹配详情页剧名`、`OfflineLibraryTest.episodeStatuses_脏标题也能认出已下载集`））
+- 未验证：真机详情页选集角标——本轮 adb 只有模拟器 `sdk_gphone64_arm64`，用户手机未连接；模拟器上 `offline_downloads.xml` 只剩 `schema_version`，没有《把黑夜点燃》12 条记录可用来复现，需手机连上后装本包再开详情页确认
 
 ### T-0014 · 已落库的坏地址记录由 App 自己回原页重新解析，不再要求用户手动删记录
 

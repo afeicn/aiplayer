@@ -301,6 +301,22 @@ class OfflineLibraryTest {
     }
 
     @Test
+    fun sameTitle_搜索页标题带评分与完结状态也能匹配详情页剧名() {
+        // 真实事故：下载记录沿用搜索页标题，详情页只给干净剧名，导致已下载角标整片不显示。
+        assertTrue(OfflineLibrary.sameTitle("9.0 第12集已完结 把黑夜点燃 悬疑剧", "把黑夜点燃"))
+        assertFalse(OfflineLibrary.sameTitle("9.0 第12集已完结 把黑夜点燃 悬疑剧", "余红旧事"))
+    }
+
+    @Test
+    fun episodeStatuses_脏标题也能认出已下载集() {
+        val downloads = listOf(
+            dl(item("d1", "9.0 第12集已完结 把黑夜点燃 悬疑剧", episodeName = "第12集"), DownloadTaskState.COMPLETED)
+        )
+        val statuses = OfflineLibrary.episodeStatuses(downloads, "把黑夜点燃")
+        assertEquals(DownloadTaskState.COMPLETED, statuses[12])
+    }
+
+    @Test
     fun episodeStatuses_详情页标题带全集标记也能认出已下载集() {
         val downloads = listOf(
             dl(item("d1", "我不是大师", episodeName = "第11集"), DownloadTaskState.COMPLETED)

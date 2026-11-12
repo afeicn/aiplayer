@@ -87,6 +87,35 @@ object MediaTitle {
         return left.isNotEmpty() && left == right
     }
 
+    /** 评分前缀：`9.0 `、`豆瓣9.0分`。要求带小数点，避免把《1917》《2012》这类数字片名吃掉。 */
+    private val RATING_PREFIX = Regex("""^\s*(?:豆瓣\s*)?(?:评分\s*)?\d{1,2}\.\d{1,2}\s*分?\s*""")
+
+    /** 集数/完结状态标记：`第12集已完结`、`更新至12集`、`全24集`、`已完结`、`连载中`。 */
+    private val STATUS_TAG = Regex("""第\d{1,4}集(?:已完结|完结|全集|全)?|更新至?第?\d{1,4}集?|全\d{1,4}集|已完结|完结|连载中""")
+
+    /** 站点附带的类型标签：`悬疑剧`、`国产剧`、`犯罪片`、`综艺`、`动漫`。 */
+    private val GENRE_TAG = Regex("""^(?:[^\s]{0,4}(?:剧|片)|动漫|动画|综艺|纪录片|电影|剧集|真人秀|连续剧)$""")
+
+    /** 单独成词的评分：`9.0`。 */
+    private val RATING_TOKEN = Regex("""^\d{1,2}\.\d{1,2}$""")
+
+    /**
+     * 同一部剧的比对键：在 [core] 的基础上，再剥掉站点拼进标题的评分、集数状态和类型标签。
+     *
+     * 真实样本（booksru 搜索页标题）：`9.0 第12集已完结 把黑夜点燃 悬疑剧`
+     * 与该剧详情页 `<h1>` 的 `把黑夜点燃` 必须归到同一个键，否则选集网格上认不出已下载。
+     */
+    fun seriesKey(raw: String): String {
+        if (raw.isBlank()) return ""
+        var text = core(raw)
+        text = RATING_PREFIX.replace(text, "")
+        text = STATUS_TAG.replace(text, " ")
+        val tokens = text.split(' ').map { it.trim() }.filter { it.isNotEmpty() }
+        val kept = tokens.filterNot { GENRE_TAG.matches(it) || RATING_TOKEN.matches(it) }
+        if (kept.isEmpty()) return ""
+        return normalize(kept.joinToString(" "))
+    }
+
     /** 去掉 `[全集]` / `（第一季）` / `【高清】` 这类型附加标记，得到剧名主干（仅用于匹配）。 */
     fun core(raw: String): String {
         var text = clean(raw)

@@ -225,4 +225,21 @@ class MediaTitleTest {
         // 空标题永远不算同一部。
         assertFalse(MediaTitle.sameProgressSeries("", ""))
     }
+
+    @Test
+    fun seriesKey_剥掉评分集数状态与类型标签() {
+        // 真实样本：booksru 搜索页标题带着评分、集数状态和类型标签，详情页 h1 只有剧名。
+        assertEquals("把黑夜点燃", MediaTitle.seriesKey("9.0 第12集已完结 把黑夜点燃 悬疑剧"))
+        assertEquals(MediaTitle.seriesKey("把黑夜点燃"), MediaTitle.seriesKey("9.0 第12集已完结 把黑夜点燃 悬疑剧"))
+        assertEquals("狂飙", MediaTitle.seriesKey("8.5 更新至39集 狂飙 犯罪剧"))
+        assertEquals("三体", MediaTitle.seriesKey("三体 国产剧"))
+        assertEquals("把黑夜点燃", MediaTitle.seriesKey("豆瓣9.0 完结 把黑夜点燃"))
+        // 数字片名不能被评分规则吃掉：没有小数点的数字是标题本身。
+        assertEquals("1917", MediaTitle.seriesKey("1917"))
+        assertEquals("2012", MediaTitle.seriesKey("2012"))
+        // 空格只是分隔，归一化后去掉。
+        assertEquals("三生三世十里桃花", MediaTitle.seriesKey("三生三世 十里桃花"))
+        // 全是噪声的串没有剧名主干。
+        assertEquals("", MediaTitle.seriesKey("9.0 已完结 悬疑剧"))
+    }
 }
