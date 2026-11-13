@@ -377,12 +377,12 @@
 - 提出：2026-11-13
 - 环节：实现 / 验证
 - 负责：实现 + 规则层单测
-- 状态：needs-verification
+- 状态：done
 - 范围：ViewModels.kt（`resumeFromVod` 两条分支的续播目标取值、`HomeViewModel.publish` 调自愈）、AppContainer.kt（`repairEpisodeFromPositions`）、PlaybackProgressRules.kt（`inferredEpisodeFromPositions` / `repairedEpisode`）、EpisodeIndexStoreTest.kt、PlaybackProgressRulesTest.kt
 - 依据：T-0023 修完分裂键后，真机 prefs 里 `ep:把黑夜点燃 悬疑剧` 被反推修成 5 之后又被写回 1，首页仍显示「上次看到第 1 集」。
 - 根因（一）：`resumeFromVod` 用**在线源**的集数校验记录（`validatedLastEpisodeOf(title, 源集数)`）。源比离线进度短时记录被判成 0 → 目标集退到第 1 集 → 详情页分支里 `target == 0` 还会把 1 回写进记录。MacCMS 直链分支同样按小线路数取到第 1 条线路，起播后 `publishCurrentEntry` 回写 1。
 - 根因（二）：记录一旦被压成 1，记录本身已不可信；但逐集断点（`pos:<uri>`）还在，是唯一能证明看到第几集的证据。
 - 修法：①续播目标改用 `lastEpisodeOf`（记录自身已知总集数校验），源集数只用于「目标集不存在时兜底选集」；②新增 `repairEpisodeFromPositions`，每次首页发布时对每部已下载剧从断点反推最大有断点集号，仅在记录 ≤1 且反推 ≥2 时写回。
-- 验证：2026-11-13 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，746 用例 0 失败 2 跳过（新增 3 条）。
-- 未验证：真机 25019PNF3C 无线调试再次掉线（`adb devices` 只剩模拟器，mDNS 无服务），未能在手机上确认首页显示第 5 集并稳定不回退；模拟器只覆盖了 T-0023 的分裂键场景。
+- 验证：提交 28513b6 / 5deb11。2026-11-13 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，746 用例 0 失败 2 跳过（新增 3 条）。真机 25019PNF3C 装包前后对比：装前 `ep:把黑夜点燃 悬疑剧 = 1`，启动后变 6；按 12 集下载记录的地址逐条比对断点，第 1-6 集分别有 43.7/42.9/42.7/41.1/45.7/14.8 分钟断点、第 7-12 集无断点，反推值 6 与断点一致；连续 force-stop 重启两次后仍为 6，没有被写回 1。模拟器上同一份脏数据首页显示「上次看到第 8 集」，未回退。
+- 未验证：手机设了数字密码，锁屏状态下截不到 App 界面，首页大卡「上次看到第 6 集」的画面没截到，只有数据层与模拟器 UI 佐证。
 - 备注：自愈按「记录 ≤1 才触发」设计，用户真的重看第 1 集时首页会先显示旧进度（断点仍在后面几集），等看到第 2 集以后自然一致。若日后确认要区分「重看第 1 集」，需要给断点加时间戳。
