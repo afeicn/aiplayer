@@ -27,7 +27,7 @@ internal object EpisodeProgressKeys {
  *
  * 同一部剧在不同来源/不同页面拿到的标题常带不同标记（`我不是大师` 与 `我不是大师[全集]`），
  * 早期版本因此落过两把键，续播读到的进度互相看不见。现在：
- *  - 写入前先找已存在的同剧键（[MediaTitle.sameProgressSeries]，只差画质/完结标记算同剧），
+ *  - 写入前先找已存在的同剧键（[MediaTitle.sameProgressSeries]，只差画质/完结/评分/类型标签算同剧），
  *    进度永远写进那把「值最大」的键，不再产生新的分裂键；
  *  - 读取时同剧键取最大有效值；
  *  - [mergeVariantKeys] 在启动时把历史遗留的分裂键并成一把（集号取大、总集数取大）。
@@ -85,7 +85,7 @@ internal class EpisodeIndexStore(private val prefs: IntPreferences) {
      */
     fun mergeVariantKeys() {
         val groups = existingEpisodeTitles()
-            .groupBy { MediaTitle.progressCore(it) }
+            .groupBy { MediaTitle.progressSeriesKey(it) }
             .filter { (core, titles) -> core.isNotEmpty() && titles.size > 1 }
         for ((_, titles) in groups) {
             val ordered = titles.sortedWith(

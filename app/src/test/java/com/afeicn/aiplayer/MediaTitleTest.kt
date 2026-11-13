@@ -213,12 +213,15 @@ class MediaTitleTest {
     }
 
     @Test
-    fun 续播同剧判定只认画质完结标记() {
+    fun 续播同剧判定剥掉画质完结评分与类型标签() {
         // 画质/完结类括号与尾部标记剥掉后算同一部剧。
         assertTrue(MediaTitle.sameProgressSeries("我不是大师", "我不是大师[全集]"))
         assertTrue(MediaTitle.sameProgressSeries("庆余年 第二季", "庆余年 第二季全"))
         assertTrue(MediaTitle.sameProgressSeries("三体(高清)", "三体"))
         assertTrue(MediaTitle.sameProgressSeries("三体【更新至12】", "三体"))
+        // 真机事故：首页续播带搜索页脏标题，详情页用下载记录里的干净剧名，两边必须是同一把进度键。
+        assertTrue(MediaTitle.sameProgressSeries("把黑夜点燃", "9.0 第12集已完结 把黑夜点燃 悬疑剧"))
+        assertTrue(MediaTitle.sameProgressSeries("把黑夜点燃 悬疑剧", "把黑夜点燃"))
         // 季名不是注解：不同季、以及「裸名 vs 带季名」都不算同一部。
         assertFalse(MediaTitle.sameProgressSeries("庆余年[第一季]", "庆余年[第二季]"))
         assertFalse(MediaTitle.sameProgressSeries("庆余年", "庆余年[第一季]"))
@@ -241,5 +244,18 @@ class MediaTitleTest {
         assertEquals("三生三世十里桃花", MediaTitle.seriesKey("三生三世 十里桃花"))
         // 全是噪声的串没有剧名主干。
         assertEquals("", MediaTitle.seriesKey("9.0 已完结 悬疑剧"))
+    }
+
+    @Test
+    fun progressSeriesKey_剥噪声但保留季名() {
+        assertEquals("把黑夜点燃", MediaTitle.progressSeriesKey("9.0 第12集已完结 把黑夜点燃 悬疑剧"))
+        assertEquals("把黑夜点燃", MediaTitle.progressSeriesKey("把黑夜点燃 悬疑剧"))
+        assertEquals("狂飙", MediaTitle.progressSeriesKey("8.5 更新至39集 狂飙 犯罪剧"))
+        // 季名括号保留：不同季不能因为剥噪声被并成一部。
+        assertEquals("庆余年[第二季]", MediaTitle.progressSeriesKey("庆余年[第二季]"))
+        assertEquals("庆余年[第一季]", MediaTitle.progressSeriesKey("庆余年[第一季]"))
+        assertFalse(MediaTitle.sameProgressSeries("庆余年[第一季]", "庆余年[第二季]"))
+        // 纯噪声没有可比对的核心。
+        assertEquals("", MediaTitle.progressSeriesKey("悬疑剧"))
     }
 }

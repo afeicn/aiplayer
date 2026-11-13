@@ -70,21 +70,40 @@ object MediaTitle {
      * `我不是大师[全集]` 与 `我不是大师` 归一到同一核心；
      * `庆余年[第一季]` 与 `庆余年[第二季]` 括号里是季名，不剥，保持不同。
      */
-    fun progressCore(raw: String): String {
-        var text = clean(raw)
-        text = BRACKET.replace(text) { match ->
+    fun progressCore(raw: String): String = normalize(withoutProgressNoise(clean(raw)))
+
+    /**
+     * 续播的同剧键：在 [progressCore] 之外再剥站点拼进标题的评分、集数状态和类型标签。
+     *
+     * 真机事故：首页大卡续播带的是搜索页标题 `9.0 第12集已完结 把黑夜点燃 悬疑剧`，
+     * 离线详情页用下载记录里的 `把黑夜点燃 悬疑剧` 读进度——两边归一不到一起，
+     * 读到 0 → 退回第 1 集起播 → 把 1 回写进另一把键，之后永远显示「看到第 1 集」。
+     * 季名（`[第二季]`）不剥，不同季仍是不同的剧。
+     */
+    fun progressSeriesKey(raw: String): String {
+        var text = withoutProgressNoise(clean(raw))
+        text = RATING_PREFIX.replace(text, "")
+        text = STATUS_TAG.replace(text, " ")
+        val kept = text.split(' ').map { it.trim() }
+            .filter { it.isNotEmpty() && !GENRE_TAG.matches(it) && !RATING_TOKEN.matches(it) }
+        if (kept.isEmpty()) return ""
+        return normalize(kept.joinToString(" "))
+    }
+
+    /** 两个标题在续播进度上是否同一部剧：只差画质/完结/评分/类型标记算同一部，季名不同不算。 */
+    fun sameProgressSeries(a: String, b: String): Boolean {
+        val left = progressSeriesKey(a)
+        val right = progressSeriesKey(b)
+        return left.isNotEmpty() && left == right
+    }
+
+    /** 剥掉进度比对不关心的括号注解与尾部标记（季名括号保留），不做归一化。 */
+    private fun withoutProgressNoise(text: String): String {
+        val kept = BRACKET.replace(text) { match ->
             val inner = match.value.substring(1, match.value.length - 1).trim()
             if (ANNOTATION.matches(inner)) " " else match.value
         }
-        text = TAIL_TAG.replace(text, "").trim()
-        return normalize(text)
-    }
-
-    /** 两个标题在续播进度上是否同一部剧：只差画质/完结标记算同一部，季名不同不算。 */
-    fun sameProgressSeries(a: String, b: String): Boolean {
-        val left = progressCore(a)
-        val right = progressCore(b)
-        return left.isNotEmpty() && left == right
+        return TAIL_TAG.replace(kept, "").trim()
     }
 
     /** 评分前缀：`9.0 `、`豆瓣9.0分`。要求带小数点，避免把《1917》《2012》这类数字片名吃掉。 */

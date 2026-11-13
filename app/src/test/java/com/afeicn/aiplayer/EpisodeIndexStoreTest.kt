@@ -226,4 +226,34 @@ class EpisodeIndexStoreTest {
         EpisodeIndexStore(prefs).moveTitle("没存过的剧", "新名字")
         assertTrue(prefs.values.isEmpty())
     }
+
+    @Test
+    fun 站点脏标题与干净剧名读同一把进度() {
+        // 真机场景：首页大卡带着搜索页脏标题续播，离线详情页用下载记录的干净剧名读进度。
+        // 两边认成两部剧 → 详情页读到 0、退回第 1 集，再回写成 1 把真进度永久压住。
+        val prefs = FakeIntPreferences()
+        val store = EpisodeIndexStore(prefs)
+        store.save("9.0 第12集已完结 把黑夜点燃 悬疑剧", 8, 12)
+        assertEquals(8, store.lastOf("把黑夜点燃 悬疑剧"))
+        assertEquals(8, store.lastOf("把黑夜点燃"))
+        assertEquals(8, store.sanitized("把黑夜点燃", 12))
+        assertEquals(1, prefs.values.keys.count { it.startsWith("ep:") })
+        // 反向也要通：先按干净剧名落键，脏标题读得到。
+        store.save("把黑夜点燃", 11, 12)
+        assertEquals(11, store.lastOf("9.0 第12集已完结 把黑夜点燃 悬疑剧"))
+        assertEquals(1, prefs.values.keys.count { it.startsWith("ep:") })
+    }
+
+    @Test
+    fun 启动合并把脏标题与干净剧名的进度并到一把键() {
+        val prefs = FakeIntPreferences()
+        prefs.putInt("ep:9.0 第12集已完结 把黑夜点燃 悬疑剧", 8)
+        prefs.putInt("eptotal:9.0 第12集已完结 把黑夜点燃 悬疑剧", 12)
+        prefs.putInt("ep:把黑夜点燃 悬疑剧", 1)
+        val store = EpisodeIndexStore(prefs)
+        store.mergeVariantKeys()
+        assertEquals(8, store.lastOf("把黑夜点燃"))
+        assertEquals(1, prefs.values.keys.count { it.startsWith("ep:") })
+        assertEquals(12, prefs.values["eptotal:9.0 第12集已完结 把黑夜点燃 悬疑剧"])
+    }
 }

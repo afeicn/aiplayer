@@ -357,3 +357,17 @@
 - 修法：解析时从详情页路径末尾取影片 id（`/video/810179235.html` → 810179235），播放入口里含该 id 的链接够 3 条才只留这些；不够保持原样。MacCMS 分支同样过滤。
 - 验证：`./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，740 用例 0 失败 2 跳过（新增 2 条）；真机 25019PNF3C 装新包后同一详情页显示「已下载 12 / 共 12 集」，网格 1–12 全带勾、无 120。
 - 未验证：其它站点（非 `/play/<id>/` 形态、详情页地址末尾不是影片 id）不受该过滤影响，但没有逐站回归。
+
+### T-0023 · 续播进度被站点脏标题分裂成两把键，详情页永远显示第 1 集
+
+- 提出：2026-11-13
+- 环节：实现 / 验证
+- 负责：实现 + 存储层单测
+- 状态：needs-verification
+- 范围：MediaTitle.kt（新增 `progressSeriesKey` / `withoutProgressNoise`，`sameProgressSeries` 改用它）、EpisodeIndexStore.kt（`mergeVariantKeys` 分组改用新键）、MediaTitleTest.kt、EpisodeIndexStoreTest.kt
+- 依据：用户原话「播放进度的问题还存在，这部剧还是显示播放到第一集」。
+- 根因：续播键的同剧判定（`MediaTitle.progressCore`）只剥括号注解与尾部标记，不剥站点拼进标题的评分/集数状态/类型标签。首页大卡带着搜索页标题 `9.0 第12集已完结 把黑夜点燃 悬疑剧` 续播，离线详情页拿下载记录里的 `把黑夜点燃 悬疑剧` 读进度——两边归一不到一起，详情页读到 0 → `offlineResumeIndex` 退回第 1 集起播 → 回写把干净键冻在 1，之后每次都是「看到第 1 集」。真值还可能留在脏标题那把键上，只是读不到。
+- 修法：新增 `progressSeriesKey`：在原有剥离基础上再剥评分前缀、集数状态、类型标签（复用 `seriesKey` 的 RATING_PREFIX / STATUS_TAG / GENRE_TAG / RATING_TOKEN），季名括号仍保留；`sameProgressSeries` 与启动合并都改用它，历史分裂键在启动时自动并成一把（集号取大）。
+- 验证：2026-11-13 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，743 用例 0 失败 2 跳过（新增 3 条）。模拟器 compat_api33 注入同形态分裂数据（`ep:9.0 第12集已完结 把黑夜点燃 悬疑剧=8` + `ep:把黑夜点燃 悬疑剧=1`）后装新包启动：prefs 只剩一把键、值 8；首页大卡与最近浏览均显示「上次看到第 8 集」（截图 /tmp/home8.png）。
+- 未验证：真机 25019PNF3C 无线调试掉线，未能读出用户手机上的 `playback_progress.xml` 确认实际脏标题形态与真值是否还在；用户手机上的历史数据修复效果需装机后自测。
+- 备注：`GENRE_TAG` 会把同名不同载体的剧并成一部（`斗罗大陆 动漫` 与 `斗罗大陆 电视剧` → `斗罗大陆`），与 T-0013 的 `seriesKey` 取舍一致；若日后真出现同名片，再给进度键加载体维度。
