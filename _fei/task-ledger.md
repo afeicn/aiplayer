@@ -371,3 +371,18 @@
 - 验证：2026-11-13 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，743 用例 0 失败 2 跳过（新增 3 条）。模拟器 compat_api33 注入同形态分裂数据（`ep:9.0 第12集已完结 把黑夜点燃 悬疑剧=8` + `ep:把黑夜点燃 悬疑剧=1`）后装新包启动：prefs 只剩一把键、值 8；首页大卡与最近浏览均显示「上次看到第 8 集」（截图 /tmp/home8.png）。
 - 未验证：真机 25019PNF3C 无线调试掉线，未能读出用户手机上的 `playback_progress.xml` 确认实际脏标题形态与真值是否还在；用户手机上的历史数据修复效果需装机后自测。
 - 备注：`GENRE_TAG` 会把同名不同载体的剧并成一部（`斗罗大陆 动漫` 与 `斗罗大陆 电视剧` → `斗罗大陆`），与 T-0013 的 `seriesKey` 取舍一致；若日后真出现同名片，再给进度键加载体维度。
+
+### T-0024 · 续播集号被写回第 1 集的两条路径 + 断点反推自愈
+
+- 提出：2026-11-13
+- 环节：实现 / 验证
+- 负责：实现 + 规则层单测
+- 状态：needs-verification
+- 范围：ViewModels.kt（`resumeFromVod` 两条分支的续播目标取值、`HomeViewModel.publish` 调自愈）、AppContainer.kt（`repairEpisodeFromPositions`）、PlaybackProgressRules.kt（`inferredEpisodeFromPositions` / `repairedEpisode`）、EpisodeIndexStoreTest.kt、PlaybackProgressRulesTest.kt
+- 依据：T-0023 修完分裂键后，真机 prefs 里 `ep:把黑夜点燃 悬疑剧` 被反推修成 5 之后又被写回 1，首页仍显示「上次看到第 1 集」。
+- 根因（一）：`resumeFromVod` 用**在线源**的集数校验记录（`validatedLastEpisodeOf(title, 源集数)`）。源比离线进度短时记录被判成 0 → 目标集退到第 1 集 → 详情页分支里 `target == 0` 还会把 1 回写进记录。MacCMS 直链分支同样按小线路数取到第 1 条线路，起播后 `publishCurrentEntry` 回写 1。
+- 根因（二）：记录一旦被压成 1，记录本身已不可信；但逐集断点（`pos:<uri>`）还在，是唯一能证明看到第几集的证据。
+- 修法：①续播目标改用 `lastEpisodeOf`（记录自身已知总集数校验），源集数只用于「目标集不存在时兜底选集」；②新增 `repairEpisodeFromPositions`，每次首页发布时对每部已下载剧从断点反推最大有断点集号，仅在记录 ≤1 且反推 ≥2 时写回。
+- 验证：2026-11-13 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，746 用例 0 失败 2 跳过（新增 3 条）。
+- 未验证：真机 25019PNF3C 无线调试再次掉线（`adb devices` 只剩模拟器，mDNS 无服务），未能在手机上确认首页显示第 5 集并稳定不回退；模拟器只覆盖了 T-0023 的分裂键场景。
+- 备注：自愈按「记录 ≤1 才触发」设计，用户真的重看第 1 集时首页会先显示旧进度（断点仍在后面几集），等看到第 2 集以后自然一致。若日后确认要区分「重看第 1 集」，需要给断点加时间戳。
