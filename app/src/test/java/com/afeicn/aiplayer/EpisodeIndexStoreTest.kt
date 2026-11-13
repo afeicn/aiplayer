@@ -82,6 +82,19 @@ class EpisodeIndexStoreTest {
     }
 
     @Test
+    fun 在线源集数比记录短时续播仍按记录取集() {
+        // 真机场景：离线看到第 5 集，在线源这次只抓到 4 集线路。
+        // 用源集数校验会把记录判成 0 → 从第 1 集起播 → 回写 1，真进度就没了。
+        val store = EpisodeIndexStore(FakeIntPreferences())
+        store.save("把黑夜点燃 悬疑剧", 5, 12)
+        assertEquals(5, store.lastOf("把黑夜点燃 悬疑剧"))
+        assertEquals(5, store.sanitized("把黑夜点燃 悬疑剧", 4))
+        // 老数据没记过总集数时，lastOf 也不能因为源集数小就判越界。
+        val legacy = FakeIntPreferences().apply { putInt("ep:没记过总量的剧", 5) }
+        assertEquals(5, EpisodeIndexStore(legacy).lastOf("没记过总量的剧"))
+    }
+
+    @Test
     fun 总集数未知时不误判上界() {
         val store = EpisodeIndexStore(FakeIntPreferences())
         store.save("庆余年", 15)

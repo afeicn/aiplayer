@@ -708,6 +708,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val episodes = OfflineLibrary.episodes(OfflineDownloadManager.downloads.value)
         val series = OfflineLibrary.groupByTitle(episodes)
         val store = AppContainer.playbackProgress
+        // 集号记录被覆盖成 1 的剧，按断点校正：只在记录 ≤1 时触发，正常进度不会被改。
+        store.repairEpisodeFromPositions(series)
         _state.value = HomeUiState(
             series = series,
             lastSeriesTitle = store.lastSeriesTitle(),
@@ -799,9 +801,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val direct = vod.hits.firstOrNull { it.item.playGroups.isNotEmpty() }
             if (direct != null) {
                 val lines = direct.item.playGroups.first().lines
-                // 已知总集数：越界的历史值按 0（从第一集开始）处理；
+                // 只按记录自身已知的总集数校验，不用源上的线路数：源经常比离线进度短，
+                // 拿小的数校验会把有效记录判成 0，从第 1 集起播再回写 1，真进度就永久没了。
                 // 目标集超出源线路数时落到最后一条线路（源上最新一集），不从头看。
-                val target = AppContainer.playbackProgress.validatedLastEpisodeOf(play.title, lines.size)
+                val target = AppContainer.playbackProgress.lastEpisodeOf(play.title)
                 val lineIndex = when {
                     target in 1..lines.size -> target - 1
                     target > lines.size -> lines.size - 1
@@ -827,7 +830,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         val episodes = fetched.episodes
                         val total = episodes.maxOfOrNull { it.index } ?: 0
-                        val target = AppContainer.playbackProgress.validatedLastEpisodeOf(play.title, total)
+                        // 同上：源集数只用来兜底选集，不能拿来判记录越界。
+                        val target = AppContainer.playbackProgress.lastEpisodeOf(play.title)
                         // 目标集在源上缺失：起播就近的更新一集（源集数常滞后于离线进度），不退回第 1 集。
                         val nearest = PlaybackProgressRules.resumeEpisodeOrNearest(episodes.map { it.index }, target)
                         val ep = nearest?.let { i -> episodes.firstOrNull { it.index == i } }

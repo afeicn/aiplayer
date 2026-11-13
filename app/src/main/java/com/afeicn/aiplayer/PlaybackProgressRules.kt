@@ -62,4 +62,24 @@ internal object PlaybackProgressRules {
         }
         return 0
     }
+
+    /**
+     * 从逐集断点反推真实看到第几集：返回断点超过 [minPositionMs] 的最大集号（0 = 没有任何断点）。
+     * 集号记录被覆盖成第 1 集时，断点是唯一还能证明看到第几集的证据。
+     */
+    fun inferredEpisodeFromPositions(
+        episodeNumbers: List<Int?>,
+        positions: List<Long>,
+        minPositionMs: Long = 5_000L
+    ): Int = episodeNumbers.indices
+        .filter { (positions.getOrNull(it) ?: 0L) > minPositionMs }
+        .mapNotNull { episodeNumbers[it] }
+        .maxOrNull() ?: 0
+
+    /**
+     * 校正集号记录：记录 ≤1（没记录，或已被覆盖成第 1 集）而断点显示看到更后面时用断点值。
+     * 只在记录 ≤1 时触发，因此正常进度（包括往后看的）永远不会被改。
+     */
+    fun repairedEpisode(recorded: Int, inferred: Int): Int =
+        if (recorded <= 1 && inferred >= 2) inferred else recorded
 }

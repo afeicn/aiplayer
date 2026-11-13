@@ -94,6 +94,28 @@ class PlaybackProgressRulesTest {
         assertNull(PlaybackProgressRules.resumeEpisodeOrNearest(emptyList(), 5))
     }
 
+    @Test fun 断点推断看到第几集取有断点的最大集号() {
+        val numbers = listOf<Int?>(1, 2, 3, 4, 5, 6)
+        val positions = listOf(2_622_000L, 2_572_000L, 2_560_000L, 0L, 1_723_000L, 0L)
+        assertEquals(5, PlaybackProgressRules.inferredEpisodeFromPositions(numbers, positions))
+        // 断点太短（刚点开就退出）不算看过。
+        assertEquals(0, PlaybackProgressRules.inferredEpisodeFromPositions(listOf<Int?>(1, 2), listOf(2_000L, 4_000L)))
+        // 集号未解析的条目跳过。
+        assertEquals(2, PlaybackProgressRules.inferredEpisodeFromPositions(listOf<Int?>(null, 2), listOf(90_000L, 90_000L)))
+        assertEquals(0, PlaybackProgressRules.inferredEpisodeFromPositions(emptyList(), emptyList()))
+    }
+
+    @Test fun 集号记录被覆盖成一才用断点校正() {
+        // 真机事故：记录 1、断点显示看到第 5 集。
+        assertEquals(5, PlaybackProgressRules.repairedEpisode(1, 5))
+        assertEquals(5, PlaybackProgressRules.repairedEpisode(0, 5))
+        // 记录已经更靠后时不信断点：断点没有时效，回看会把旧断点顶成新进度。
+        assertEquals(8, PlaybackProgressRules.repairedEpisode(8, 5))
+        // 断点只到第 1 集时不校正。
+        assertEquals(1, PlaybackProgressRules.repairedEpisode(1, 1))
+        assertEquals(1, PlaybackProgressRules.repairedEpisode(1, 0))
+    }
+
     @Test fun offlineQueueToleratesUnresolvedEpisodeNumbers() {
         val numbers = listOf(null, null, 13, null)
         val positions = listOf(90_000L, 0L, 0L, 0L)

@@ -106,9 +106,30 @@ class PlaybackProgressStore(context: Context) {
 
     fun lastEpisodeOf(title: String): Int = episodes.lastOf(title)
 
-    /** 已知总集数时读取：越界脏值归零并回写，同时记住总集数。 */
+    /** 已知总集数时读取：越界脏值按 0 掩蔽但不回写，总集数只增不减地记住。 */
     fun validatedLastEpisodeOf(title: String, totalEpisodes: Int): Int =
         episodes.sanitized(title, totalEpisodes)
+
+    /**
+     * 自愈：早期版本把集号记录覆盖成 1 之后记录本身不可信，但每集断点还在。
+     * 记录 ≤1 而断点显示看到更后面时，用断点推出真实集号写回（真机事故：12 集全下，
+     * 第 1–5 集都有断点、记录却是 1，首页永远显示「上次看到第 1 集」）。
+     * 每次发布首页都跑：被覆盖成 1 的写入还在发生，跑一次修一次才追得上；
+     * 条件只在记录 ≤1 时成立，记录已经更新（真的重看第 1 集也算）就不会被改。
+     */
+    fun repairEpisodeFromPositions(series: List<DownloadedSeries>) {
+        if (series.isEmpty()) return
+        for (item in series) {
+            val entries = item.episodes.map { it.mediaEntry() }
+            val recorded = validatedLastEpisodeOf(item.title, item.totalEpisodes)
+            val inferred = PlaybackProgressRules.inferredEpisodeFromPositions(
+                entries.map { it.episodeNumber },
+                entries.map { positionOf(it.uri.toString()) }
+            )
+            val fixed = PlaybackProgressRules.repairedEpisode(recorded, inferred)
+            if (fixed > recorded) saveLastEpisode(item.title, fixed, item.totalEpisodes)
+        }
+    }
 
     /** 播过一集就把作品记进「最近浏览」：带续播地址与详情页地址，新记录置顶、同名去重、封顶 12 条。 */
     fun recordPlay(title: String, cover: String, playUrl: String, timeMillis: Long, detailUrl: String = "") {
