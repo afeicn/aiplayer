@@ -500,3 +500,87 @@
 - 改动：ui/Screens.kt SourcesScreen——新增 SettingsSectionHeader 统一分组标题；分三组「订阅源 / 下载 / 解析与海报」；帮助卡默认收起；成功源清单卡改标准行（标题+计数 / 分割线 / 开关行 / 同步消息+手动同步按钮）；删「更多设置」折叠壳，卡片直接按组排；防风控策略卡排下载组首位；小米超级岛调试卡按用户要求隐藏（MiuiFocusDebugCard 调用移除，函数保留）。
 - 验证：2026-12-29 `./gradlew assembleDebug` 退出码 0。装机真机逐屏截图：/tmp/new1.png（订阅源组：帮助卡收起、成功源清单分行）、/tmp/new2.png（下载组：防风控第一、快速/标准/保守 chips 标准选中）、/tmp/new3.png（解析与海报组 + 页脚，小米超级岛卡已消失）。
 - 未验证：帮助卡点击展开（代码未改、仅默认值 true→false；测试时手机被用户切去其他 App 未补点）。
+
+### T-0034 · AI 设置：自定义接口地址 + 连接测试（支持 qwen 等 OpenAI 兼容端点）
+
+- 提出：2026-12-30
+- 环节：实现 / 验证
+- 负责：实现 + 真机
+- 状态：doing
+- 依据：用户原话「现在模型api我们只测了DeepSeek，我现在测试qwen3.8，但是设置界面上没有测试api的功能」。
+- 范围：AiSettingsStore（新增 baseUrl，默认 deepseek 端点）、AppContainer（transport 注入端点）、ViewModels（AiSettingsUi 加 baseUrl + testAiConnection）、ui/Screens.kt AiSettingsCard（接口地址行 + 测试按钮 + 结果文案）、新增 LlmConnectionTest（最小 POST，不带 response_format，返回可读结果）。
+- 过关条件：gradle 退出码 0；真机填 qwen 端点点测试出结果。
+- 验证（部分）：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 退出码 0（767 条单测全绿，新增 AiEndpointTest 9 条：地址规范化 4 条 + 测试结果解读 5 条）。装机真机截图 /tmp/ai5.png：AI 卡出现「接口地址」行（api.deepseek.com/chat/completions）、「测试连接」按钮、副标题改为「OpenAI 兼容接口（DeepSeek / qwen 等）」。
+- 真机发现并修掉的布局缺陷：SettingValueRow 的 label 用 weight(1f)、长值不压缩，导致「接口地址」被挤成一字一行。改为 label 不压缩 + 值 weight(1f) 右对齐 ellipsis；`assembleDebug` 退出码 0，重新装机（Streamed Install Success）。
+- 未验证：真机用 qwen 端点 + 用户 Key 点「测试连接」出结果——需要用户提供 qwen 的 API Key，尚未拿到。DeepSeek 端点的测试按钮也未点过。
+
+### T-0035 · 设置页整体重设计（分组/卡片/行/操作层级统一）
+
+- 提出：2026-12-30
+- 环节：设计（ui-ux-pro-max）/ 实现 / 验证
+- 负责：设计 + 实现 + 真机逐屏截图
+- 状态：doing
+- 依据：用户原话「整体上设置的布局太丑了，你还是重新设计一下，所有的新增、修改、删除、验证，包括分区分块都用ui skill重新设计」。
+- 设计口径（来自 ui-ux-pro-max 的 native app 规范；--design-system 给的是 web landing 页方案，与本 App 既有 Material3 紫色主题不符，已弃用，只取 app 侧规则）：
+  - 4/8dp 节奏：组间 24dp、组内卡片 8dp、卡内行 10dp；卡 padding 14dp 统一。
+  - 触控目标 ≥48dp；图标尺寸 token 化（卡头容器 38dp + 图标 20dp，行内图标 20dp），不再 34/38/46 混用。
+  - 状态不只靠颜色：健康状态加图标（通过/失败/停用），颜色只做加强。
+  - 操作层级统一：主操作用实心胶囊、次操作用描边胶囊、危险操作用 error 色图标钮 + 确认。
+  - 表单错误就近显示在字段下方。
+- 范围：ui/Screens.kt 设置页——新增 SettingsGroup / SettingsCard / SettingsCardHeader / SettingsSwitchRow / SettingsActionRow 统一构件；重写「订阅源 / 我的订阅源 / 下载 / 解析与海报」四组的卡片与行；SourceRow 状态与操作重排；HowToAddCard、成功源清单卡、防风控卡、海报源卡、AI 卡全部改用统一构件。
+- 过关条件：gradle 退出码 0；真机逐屏截图核对四组清晰、无换行错乱、所有新增/编辑/删除/验证动作可达且有反馈。
+- 改动：ui/Screens.kt——删除 SettingsSectionHeader，新增 SettingsGroup（3dp 紫色竖条 + 14sp SemiBold + 右侧计数/动作）、SettingsCard（surface + cardShape + tonalElevation 2dp + padding 14dp）、SettingsCardHeader（38dp 圆容器 + 20dp 图标）、SettingsSwitchRow（整行可点）、SettingsActionRow（TextButton，destructive 走 error 色）、SettingsDivider、MiniAction（替代 MiniPill）；SourceRow 改两行制（上行复选框+图标+站名/域名+开关，分割线下状态图标+状态文字+重新探测）；SourcesScreen 新增 onEnterManage / onSaveAi(4 参) / onTestAi；MainActivity 与预览调用点同步补参。
+- 真机发现的回归并修掉：AI 卡不再是 LazyColumn 最后一项后，点「接口地址」编辑时旧代码 `animateScrollToItem(totalItemsCount - 1)` 把输入框滚出屏幕。改为字段自身 `bringIntoView()` + 按钮 `buttonsReveal.bringIntoView()`。
+- 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 退出码 0（767 条单测全绿，无新增失败）。`adb install -r` Success。真机逐屏截图：/tmp/s1.png（订阅源组：全宽添加胶囊、帮助卡、成功源清单）、/tmp/s3.png（下载组：防风控单独卡 + 三开关合一卡）、/tmp/s5.png（解析与海报：AI 卡在前、海报源卡在后）、/tmp/s11.png（我的订阅源组头带「管理」）、/tmp/s12.png（管理模式：复选框、已选 0 个、全选、完成、删除选中禁用态）、/tmp/s9.png（AI 接口地址编辑态：输入框、其余行、取消/保存均在键盘上方）。
+- 未验证：效果图三版（/tmp/settings-mockups/shot-v1-top.png、shot-v2-top.png、shot-v3.png）尚未得到用户确认；用户确认前不再改设置页代码。当前实现对应 v1 口径。
+
+### T-0036 · 新增订阅源批次（远端清单 version 2，共 13 条）
+
+- 提出：2026-12-30
+- 环节：实现（数据）/ 验证
+- 负责：子 agent 搜集 + 本机脚本复核
+- 状态：doing
+- 依据：用户原话「你再派出几个子agent，再更新一批新的订阅源，我需要测试」「那你就继续找其他的源」。
+- 范围：app/src/main/assets/source_catalog.json（version 1→2，updatedAt 2026-12-30，5 条→13 条）。
+- 可放性判定口径（本轮新建，写在 /tmp/srccheck/verify_stream.py 与 verify_maccms.py，退出码 0 才算可用）：m3u8 清单可取 → 下钻嵌套清单 → 分片首字节必须 0x47（真 TS），或清单声明 `#EXT-X-KEY:METHOD=AES-128` 且密钥能取到 16/32 字节（ExoPlayer 原生支持）。HTTP 200 不等于能放。搜索侧另加「双片名对比」，排除忽略 wd 参数的站点。
+- 新增 8 条（每条 verification 字段都记了搜索命中/剧集解析/清单/分片四步实测值）：电影天堂资源 caiji.dyttzyapi.com、量子资源 cj.lziapi.com、非凡资源 cj.ffzyapi.com、金鹰资源 jyzyapi.com、红牛资源 www.hongniuzy2.com（以上 MAC_CMS_API）、影夕影视 yingxivod.com（CUSTOM）、好片严选 haopianwang.com（MACCMS，分片 548960B 首字节 0x47）、APP影院 www.appmovie.art（MACCMS，嵌套清单 551 分片，分片 243460B 首字节 0x47）。
+- 淘汰记录（避免以后重复捡）：apibdzy（首字节 0xff 私有密文）、hhzyapi / huyaapi / jszyapi / guangsuapi / subocaiji / jisuzyv 系 CDN（两出口均 444）、bfzyapi（404）、m3u8.apiyhzy（403）、ikunzyapi / 360zy / mdzyapi / dadiapi / ukuapi / zuidapi / moduapi（所有播放源放不出来）、suoniapi / sdzyapi / tyyszy（不支持搜索）、zuidazy.me / api.wujinapi.com（忽略 wd）。
+- 取证纠错：先前我判红牛/金鹰「分片是密文放不出来」是错的——grep 到了旧文件。实际清单带 `#EXT-X-KEY:METHOD=AES-128,URI="enc.key"`，密钥 HTTP 200 / 16 字节，属标准加密 HLS，可放。
+- 验证：2026-12-30 本机 `python3 /tmp/srccheck/verify_stream.py` / `verify_maccms.py` 逐源退出码 0；`./gradlew assembleDebug` 退出码 0；`adb install -r` Success。
+- 未验证：真机设置页里 13 条源的显示与「成功源清单」计数（装机后未截图）；App 内实际搜索与播放未点验。远端 https://raw.githubusercontent.com/afeicn/aiplayer/main/... 仍是 version 1 / 5 条，推送需用户批准。
+
+### T-0037 · 设置页改二级结构（v3：主页三张摘要卡 + 三个子页）
+
+- 提出：2026-12-30
+- 环节：设计（已定稿 v3 效果图）/ 实现 / 验证
+- 负责：实现 + 真机逐屏截图
+- 状态：doing
+- 依据：用户在三版效果图里选定「v3」。
+- 范围：ui/Screens.kt SourcesScreen——主页只留三张摘要卡（订阅源 / 下载 / 解析与海报，副标题显示当前取值），点卡片进对应子页；子页承载原来的四组内容；系统返回键与返回箭头先回设置主页。摘要副标题口径：订阅源「共 N 个站点 · M 个长期不可用」（不可用数走 error 色）、下载「档位 · 播放缓存 X MB」、解析与海报「模型 · 海报源 域名」。
+- 过关条件：gradle 退出码 0；真机截图核对主页一屏三卡、三个子页各自完整、返回键回主页不退出设置。
+
+#### T-0036 补充 · 第二批 4 条（换出口 agent 回报后我本机复测）
+
+- 新增 4 条（累计 17 条）：猫逗影视 madouse.la、风华资源 fhapi9.com、精品影视 www.jingpinx.com、蓝豆资源 apilsbzy1.com（均 MACCMS / maccms）。apiyutu.com 与 apilsbzy1.com 返回同一个 detail id（同后端），不重复入册。
+- 我自己的判定脚本有两处 bug，修掉后多放行 3 条（不是站点变好，是尺子错了）：
+  1. `#EXT-X-KEY:METHOD=NONE` 被当成「有 KEY 但没 URI」直接 FAIL → 现在只认 METHOD=AES-128/256，NONE 走明文分支（分片必须 0x47）。
+  2. `resolve()` 里 `scheme, _, rest = base_url.split('//', 1)` 对任何 `https://` 地址解包失败（只有 2 段）→ 嵌套清单是根相对路径时直接 ValueError。改成按段数判断。
+- 复核口径：每条都跑 `--seg-index 0/2/5`（或 0/3/7），分片大小随分片变化才认（防占位分片）；搜索侧跑「双片名对比」四条全部 wd 生效。fhapi9 换「庆余年」之前 FAIL 是上面第 1 条 bug 造成的，现已 PASS。
+- 三个 http:// 站点能入册的前提：`AndroidManifest.xml:32` 有 `android:usesCleartextTraffic="true"`。
+- 验证：2026-12-30 `python3 -I /tmp/srccheck/verify_stream.py` 逐条退出码 0；`./gradlew assembleDebug` 退出码 0；`adb install -r` Success。
+- 未验证：这 17 条在 App 内的实际搜索与播放；远端清单仍是 version 1 / 5 条（未推送，等用户批准）。
+
+### T-0038 · 发现页顶栏缺「下载管理」入口
+
+- 提出：2026-12-30
+- 环节：实现 / 验证
+- 负责：实现 + 真机
+- 状态：doing
+- 依据：用户原话「在发现页面，搜索到了内容，点击下载了之后，右上角是没有下载按钮的，没法直接进入下载界面」。
+- 定位：ui/Screens.kt:249 `ScreenHeader("发现", onSources = onSources)`——只传了设置入口，没传 onDownloads 与 downloadCount；首页（Screens.kt:96）两个都传了。所以在发现页提交下载后，顶栏既看不到进行中的数量，也没有跳转入口。
+- 范围：DiscoverScreen 新增 onDownloads / downloadCount 参数并接进 ScreenHeader；MainActivity 的 Page.DISCOVER 调用点补 onDownloads = { page = Page.DOWNLOADS } 与 downloadCount = inFlight。
+- 过关条件：gradle 退出码 0；真机在发现页搜一片、点来源圆点提交下载，顶栏出现带角标的下载钮，点它进下载管理页。
+- 改动：ui/Screens.kt DiscoverScreen 新增 `onDownloads: (() -> Unit)? = null` 与 `downloadCount: Int = 0`，接进 `ScreenHeader("发现", onDownloads = …, downloadCount = …)`；MainActivity 的 Page.DISCOVER 调用点补 `onDownloads = { page = Page.DOWNLOADS }` 与 `downloadCount = inFlight`；ScreenPreviews.kt 3 处、PreviewGalleryActivity.kt 4 处预览调用点补参数。
+- 踩坑：第一次补预览参数用了无差别替换 `onSources = {}`，误伤 HomeScreen 调用点（那里已经有 downloadCount），编译报「Argument already passed for this parameter」。改成先撤销再从 `DiscoverScreen(` 起向后找第一个 `onSources = {}` 才补上。
+- 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 退出码 0。`adb install -r` Success。真机：/tmp/t0038-1-discover.png 发现页右上角出现下载管理图标；点它 /tmp/t0038-3-downloads.png 进入「下载管理」（下载中 0 / 已完成 24 / 失败 0）。
+- 未验证：提交下载后角标数字的增长路径没走通——设备上 5 个源全部「网络异常（连续失败 10~15 次）暂时跳过」，搜「庆余年」返回 0 条（/tmp/t0038-2-results.png），没有结果卡可点来源圆点。要补这条得先让设备拿到新源（远端清单仍是 5 条，未推送）。

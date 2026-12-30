@@ -114,6 +114,10 @@ internal val previewSourcesState = SourcesUiState(
         SourceRowUi(previewSource, healthy = true, healthText = "已启用 · 运行正常"),
         SourceRowUi(previewSource.copy(id = "p2", name = "冷却站", enabled = false), healthy = false, healthText = "已停用")
     ),
+    // AI 卡给一份「已填 qwen 兼容端点 + 测试通过」的样例，预览里能看到接口地址行与测试结果。
+    ai = AiSettingsUi(enabled = true, apiKey = "sk-preview", model = "qwen-plus",
+        baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"),
+    aiTest = AiTestUi(ok = true, message = "连接成功，模型回了「通了」"),
     posterLookup = true,
     posterSources = listOf(
         PosterMetadataSource(id = "default-lziapi", name = "cj.lziapi.com",
@@ -148,7 +152,7 @@ fun DiscoverScreenPreview() {
         SoftPage {
             DiscoverScreen(previewSearchState, query = "三体", onQuery = {}, onSearch = {},
                 onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
-                onDownloadResult = { _, _ -> }, onSources = {})
+                onDownloadResult = { _, _ -> }, onDownloads = {}, downloadCount = 3, onSources = {})
         }
     }
 }
@@ -160,7 +164,7 @@ fun DiscoverIntroPreview() {
         SoftPage {
             DiscoverScreen(previewIntroState, query = "", onQuery = {}, onSearch = {},
                 onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
-                onDownloadResult = { _, _ -> }, onSources = {})
+                onDownloadResult = { _, _ -> }, onDownloads = {}, downloadCount = 3, onSources = {})
         }
     }
 }
@@ -172,7 +176,7 @@ fun DiscoverNoResultPreview() {
         SoftPage {
             DiscoverScreen(previewNoResultState, query = "一个没有的关键词", onQuery = {}, onSearch = {},
                 onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
-                onDownloadResult = { _, _ -> }, onSources = {})
+                onDownloadResult = { _, _ -> }, onDownloads = {}, downloadCount = 3, onSources = {})
         }
     }
 }
@@ -225,8 +229,8 @@ fun SourcesScreenPreview() {
             onRemovePosterSource = {}, onSetPosterSourceEnabled = { _, _ -> },
             onSetCatalogAutoSync = {}, onSyncCatalog = {},
             onBack = {}, onAdd = {}, onToggle = { _, _ -> },
-            onLongPressRow = {}, onToggleSelect = {}, onToggleSelectAll = {},
+            onLongPressRow = {}, onEnterManage = {}, onToggleSelect = {}, onToggleSelectAll = {},
             onExitManage = {}, onRequestDeleteSelected = {},
-            onReprobe = {}, onSaveAi = { _, _, _ -> }, onDismissProbe = {})
+            onReprobe = {}, onSaveAi = { _, _, _, _ -> }, onTestAi = {}, onDismissProbe = {})
     }
 }

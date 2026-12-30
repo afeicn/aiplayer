@@ -37,7 +37,7 @@ class SourceCatalogSyncManager(
     fun lastSyncAt(): Long = prefs.getLong(KEY_LAST_SYNC_AT, 0L)
 
     fun bundledEntryCount(): Int = runCatching {
-        appContext.assets.open(ASSET_NAME).bufferedReader().use { parse(it.readText()).size }
+        appContext.assets.open(ASSET_NAME).bufferedReader().use { parseCatalogEntries(it.readText()).size }
     }.getOrDefault(0)
 
     /** Auto-sync once per day while the app is opened. Manual sync always checks the remote catalog. */
@@ -52,12 +52,12 @@ class SourceCatalogSyncManager(
 
     suspend fun syncNow(): SourceCatalogSyncResult = withContext(Dispatchers.IO) {
         val downloaded = runCatching { fetchRemoteCatalog() }.getOrNull()
-        val entries = downloaded?.let { runCatching { parse(it) }.getOrNull() }
+        val entries = downloaded?.let { runCatching { parseCatalogEntries(it) }.getOrNull() }
             ?.takeIf { it.isNotEmpty() }
         val (catalog, origin) = if (entries != null) {
             entries to "远端清单"
         } else {
-            val bundled = appContext.assets.open(ASSET_NAME).bufferedReader().use { parse(it.readText()) }
+            val bundled = appContext.assets.open(ASSET_NAME).bufferedReader().use { parseCatalogEntries(it.readText()) }
             bundled to "内置清单"
         }
         require(catalog.isNotEmpty()) { "成功源清单为空" }
@@ -100,38 +100,47 @@ class SourceCatalogSyncManager(
         }
     }
 
-    private fun parse(raw: String): List<OnlineVideoSource> {
-        val items = JSONObject(raw).optJSONArray("entries") ?: JSONArray()
-        return buildList {
-            for (index in 0 until items.length()) {
-                val item = items.optJSONObject(index) ?: continue
-                val verificationStatus = item.optJSONObject("verification")?.optString("status").orEmpty()
-                if (verificationStatus.equals("partial", ignoreCase = true)) continue
-                val id = item.optString("id").trim()
-                val name = item.optString("name").trim()
-                val base = item.optString("base").trim().trimEnd('/')
-                if (id.isBlank() || name.isBlank() || !base.startsWith("https://", ignoreCase = true)) continue
-                val ruleJson = item.optJSONObject("searchRule")?.toString()
-                    ?: item.optString("searchRule").takeIf { it.startsWith("{") }
-                val rule = SearchRule.fromJson(ruleJson)
-                if (rule == null) continue
-                add(
-                    OnlineVideoSource(
-                        id = id,
-                        name = name,
-                        base = base,
-                        referer = item.optString("referer"),
-                        userAgent = item.optString("userAgent"),
-                        enabled = item.optBoolean("enabled", true),
-                        type = SourceType.VIDEO,
-                        searchRule = rule
+    companion object {
+        /**
+         * 清单解析：放在 companion 里标 internal，单测不用造 Context 也能直接跑。
+         *
+         * base 接受 http 与 https：App 其余入口（手动加源、下载、海报源）本来就两种都认，
+         * Manifest 也开了 usesCleartextTraffic。以前这里只收 https，会把只有明文地址的站点整条丢掉。
+         */
+        internal fun parseCatalogEntries(raw: String): List<OnlineVideoSource> {
+            val items = JSONObject(raw).optJSONArray("entries") ?: JSONArray()
+            return buildList {
+                for (index in 0 until items.length()) {
+                    val item = items.optJSONObject(index) ?: continue
+                    val verificationStatus = item.optJSONObject("verification")?.optString("status").orEmpty()
+                    if (verificationStatus.equals("partial", ignoreCase = true)) continue
+                    val id = item.optString("id").trim()
+                    val name = item.optString("name").trim()
+                    val base = item.optString("base").trim().trimEnd('/')
+                    val schemeAllowed = base.startsWith("http://", ignoreCase = true) ||
+                        base.startsWith("https://", ignoreCase = true)
+                    if (id.isBlank() || name.isBlank() || !schemeAllowed) continue
+                    val ruleJson = item.optJSONObject("searchRule")?.toString()
+                        ?: item.optString("searchRule").takeIf { it.startsWith("{") }
+                    val rule = SearchRule.fromJson(ruleJson)
+                    if (rule == null) continue
+                    add(
+                        OnlineVideoSource(
+                            id = id,
+                            name = name,
+                            base = base,
+                            referer = item.optString("referer"),
+                            userAgent = item.optString("userAgent"),
+                            enabled = item.optBoolean("enabled", true),
+                            type = SourceType.VIDEO,
+                            searchRule = rule
+                        )
                     )
-                )
+                }
             }
         }
-    }
 
-    companion object {
+
         const val REMOTE_CATALOG_URL =
             "https://raw.githubusercontent.com/afeicn/aiplayer/main/app/src/main/assets/source_catalog.json"
         private const val ASSET_NAME = "source_catalog.json"

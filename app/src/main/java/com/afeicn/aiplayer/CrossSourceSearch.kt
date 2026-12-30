@@ -289,17 +289,17 @@ object SourceProber {
         val address = SourceAddressRules.analyze(source.normalizedBase)
         val siteBase = address.siteBase
         val evidence = deterministic.pages.evidence()
-        onEvent?.invoke(ProbeEvent("常见入口都没中，请 DeepSeek 读页面找搜索入口…", ProbeStepStatus.RUNNING))
+        onEvent?.invoke(ProbeEvent("常见入口都没中，让 AI 读页面找搜索入口…", ProbeStepStatus.RUNNING))
         val candidates = ai.suggestSearchRules(address.original, evidence, siteBase)
         if (candidates.isEmpty()) {
-            onEvent?.invoke(ProbeEvent("DeepSeek 没给出可用候选", ProbeStepStatus.FAIL))
+            onEvent?.invoke(ProbeEvent("AI 没给出可用候选", ProbeStepStatus.FAIL))
             return deterministic.copy(
                 error = if (evidence.isBlank()) AI_NO_HOMEPAGE
                 else if (address.isSiteRoot) AI_NO_RULE
                 else "你粘的是${address.pageKind.label}，AI 也没从这一页看出这个站的搜索入口（多半是纯 JS 渲染的站点）。"
             )
         }
-        onEvent?.invoke(ProbeEvent("DeepSeek 提了 ${candidates.size} 个候选入口", ProbeStepStatus.OK))
+        onEvent?.invoke(ProbeEvent("AI 提了 ${candidates.size} 个候选入口", ProbeStepStatus.OK))
         var lastError = AI_NO_RULE
         for (rule in candidates) {
             val keywords = (listOf(keyword) + fallbackProbeKeywords(siteBase)).distinct()

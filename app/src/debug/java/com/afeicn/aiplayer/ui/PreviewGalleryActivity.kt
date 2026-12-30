@@ -140,26 +140,26 @@ private fun GalleryScreen(
         "discover" -> SoftPage {
             DiscoverScreen(previewSearchState, query = "三体", onQuery = {}, onSearch = {},
                 onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
-                onDownloadResult = { _, _ -> }, onSources = {})
+                onDownloadResult = { _, _ -> }, onDownloads = {}, downloadCount = 3, onSources = {})
         }
 
         // 搜索结果卡片信息量核对：有海报 / 无海报占位、长标题两行、集数两种来源、缺数据时整行不出现
         "discover-cards" -> SoftPage {
             DiscoverScreen(demoCardSearchState(), query = "庆余年", onQuery = {}, onSearch = {},
                 onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
-                onDownloadResult = { _, _ -> }, onSources = {})
+                onDownloadResult = { _, _ -> }, onDownloads = {}, downloadCount = 3, onSources = {})
         }
 
         "discover-intro" -> SoftPage {
             DiscoverScreen(previewIntroState, query = "", onQuery = {}, onSearch = {},
                 onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
-                onDownloadResult = { _, _ -> }, onSources = {})
+                onDownloadResult = { _, _ -> }, onDownloads = {}, downloadCount = 3, onSources = {})
         }
 
         "discover-empty" -> SoftPage {
             DiscoverScreen(previewNoResultState, query = "一个没有的关键词", onQuery = {}, onSearch = {},
                 onRemoveHistory = {}, onClearHistory = {}, onOpenResult = {},
-                onDownloadResult = { _, _ -> }, onSources = {})
+                onDownloadResult = { _, _ -> }, onDownloads = {}, downloadCount = 3, onSources = {})
         }
 
         "detail" -> DetailScreen(previewSeries("三体", 6),
@@ -184,9 +184,9 @@ private fun GalleryScreen(
             onRemovePosterSource = {}, onSetPosterSourceEnabled = { _, _ -> },
             onSetCatalogAutoSync = {}, onSyncCatalog = {},
             onBack = {}, onAdd = {}, onToggle = { _, _ -> },
-            onLongPressRow = {}, onToggleSelect = {}, onToggleSelectAll = {},
+            onLongPressRow = {}, onEnterManage = {}, onToggleSelect = {}, onToggleSelectAll = {},
             onExitManage = {}, onRequestDeleteSelected = {},
-            onReprobe = {}, onSaveAi = { _, _, _ -> }, onDismissProbe = {})
+            onReprobe = {}, onSaveAi = { _, _, _, _ -> }, onTestAi = {}, onDismissProbe = {})
 
         "dialog", "dialog-disabled" -> {
             SoftPage { /* 只提供主题底色，对话框自己开窗口 */ }

@@ -633,6 +633,9 @@ private fun PlayerApp(activity: MainActivity) {
                     }
                 },
                 onNeedPoster = { searchVm.ensurePoster(it) },
+                // 发现页的卡片能直接提交下载，顶栏给同一个下载入口（带进行中的数量角标）。
+                onDownloads = { page = Page.DOWNLOADS },
+                downloadCount = inFlight,
                 onSources = { page = Page.SOURCES }
             )
             Page.DETAIL -> when (val target = detailTarget) {
@@ -739,12 +742,16 @@ private fun PlayerApp(activity: MainActivity) {
                 onAdd = { showAddSource = true },
                 onToggle = { id, enabled -> sourcesVm.setEnabled(id, enabled) },
                 onLongPressRow = { sourcesVm.enterManage(it) },
+                onEnterManage = { sourcesVm.enterManageMode() },
                 onToggleSelect = { sourcesVm.toggleSelect(it) },
                 onToggleSelectAll = { sourcesVm.toggleSelectAll() },
                 onExitManage = { sourcesVm.exitManage() },
                 onRequestDeleteSelected = { pendingSourceDeleteConfirm = true },
                 onReprobe = { id -> sourcesVm.reprobe(id) },
-                onSaveAi = { enabled, key, model -> sourcesVm.saveAiSettings(enabled, key, model) },
+                onSaveAi = { enabled, key, model, baseUrl ->
+                    sourcesVm.saveAiSettings(enabled, key, model, baseUrl)
+                },
+                onTestAi = { sourcesVm.testAiConnection() },
                 onDismissProbe = { sourcesVm.dismissProbe() },
                 playbackCacheText = playbackCacheText,
                 onClearPlaybackCache = {

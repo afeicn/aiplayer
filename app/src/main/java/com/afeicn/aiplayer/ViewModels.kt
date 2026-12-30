@@ -936,11 +936,19 @@ data class SourceRowUi(
     val healthText: String
 )
 
-/** AI 智能解析的设置回显（暂时支持 DeepSeek；Key 明文存本地，界面已提示）。 */
+/** AI 智能解析的设置回显（OpenAI 兼容接口；Key 明文存本地，界面已提示）。 */
 data class AiSettingsUi(
     val enabled: Boolean = false,
     val apiKey: String = "",
-    val model: String = AiSettingsStore.DEFAULT_MODEL
+    val model: String = AiSettingsStore.DEFAULT_MODEL,
+    val baseUrl: String = AiSettingsStore.DEFAULT_BASE_URL
+)
+
+/** 「测试连接」按钮的在飞状态与结果文案（结果直接显示在 AI 卡里）。 */
+data class AiTestUi(
+    val running: Boolean = false,
+    val ok: Boolean? = null,
+    val message: String = ""
 )
 
 /** 一次探测的会话流：事件按到达顺序追加，结束后带结论。 */
@@ -960,6 +968,8 @@ data class SourcesUiState(
     val probeSession: ProbeSession? = null,
     val notice: String? = null,
     val ai: AiSettingsUi = AiSettingsUi(),
+    /** AI 接口连通性测试的状态与结果。 */
+    val aiTest: AiTestUi = AiTestUi(),
     /** 管理模式（长按源行进入）：显示勾选框，隐藏开关与恢复/重探按钮。 */
     val managing: Boolean = false,
     /** 管理模式下的勾选集合。 */
@@ -980,7 +990,8 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
             ai = AiSettingsUi(
                 enabled = AppContainer.aiSettings.enabled(),
                 apiKey = AppContainer.aiSettings.apiKey(),
-                model = AppContainer.aiSettings.model()
+                model = AppContainer.aiSettings.model(),
+                baseUrl = AppContainer.aiSettings.baseUrl()
             ),
             catalogAutoSync = AppContainer.sourceCatalogSync.autoSyncEnabled(),
             catalogCount = AppContainer.sourceCatalogSync.bundledEntryCount()
@@ -990,19 +1001,41 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
 
     init { refresh() }
 
-    /** 保存 AI 智能解析设置（暂时支持 DeepSeek）；关掉或 Key 留空时，探测和搜索都不会调模型。 */
-    fun saveAiSettings(enabled: Boolean, apiKey: String, model: String) {
+    /** 保存 AI 智能解析设置；关掉或 Key 留空时，探测和搜索都不会调模型。接口地址会被规范成完整补全 URL。 */
+    fun saveAiSettings(enabled: Boolean, apiKey: String, model: String, baseUrl: String) {
         AppContainer.aiSettings.setEnabled(enabled)
         AppContainer.aiSettings.setApiKey(apiKey)
         AppContainer.aiSettings.setModel(model)
+        AppContainer.aiSettings.setBaseUrl(baseUrl)
         _state.value = _state.value.copy(
             ai = AiSettingsUi(
                 enabled = AppContainer.aiSettings.enabled(),
                 apiKey = AppContainer.aiSettings.apiKey(),
-                model = AppContainer.aiSettings.model()
+                model = AppContainer.aiSettings.model(),
+                baseUrl = AppContainer.aiSettings.baseUrl()
             ),
+            // 换地址/换模型后旧测试结果就不作数了，清掉免得看着像「这个组合能通」。
+            aiTest = AiTestUi(),
             notice = if (AppContainer.aiSettings.usable()) "AI 智能解析已开启" else "AI 智能解析未开启（需要填 API Key）"
         )
+    }
+
+    /**
+     * 用当前已保存的接口地址 / Key / 模型发一条最小对话，验「地址 + Key + 模型名」通不通。
+     *
+     * 测的是**已保存**的配置：界面上草稿没点保存就不算数，避免「测的是 A、存的是 B」。
+     */
+    fun testAiConnection() {
+        val endpoint = AppContainer.aiSettings.baseUrl()
+        val model = AppContainer.aiSettings.model()
+        val key = AppContainer.aiSettings.apiKey()
+        _state.update { it.copy(aiTest = AiTestUi(running = true, message = "正在连接…")) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { LlmConnectionTest().run(endpoint, model, key) }
+            _state.update {
+                it.copy(aiTest = AiTestUi(running = false, ok = result.ok, message = result.message))
+            }
+        }
     }
 
     fun refresh() {
@@ -1295,6 +1328,11 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
     // 不提供单行删除按钮——一键误删整个源太危险。
 
     /** 长按源行进入管理模式，并把这一行预先勾上。 */
+    /** 从分组标题的「管理」入口进入多选模式：不预选任何源。 */
+    fun enterManageMode() {
+        _state.value = _state.value.copy(managing = true, selection = SourceSelection())
+    }
+
     fun enterManage(id: String) {
         _state.value = _state.value.copy(
             managing = true,

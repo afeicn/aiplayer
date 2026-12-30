@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "updatedAt": "2026-12-28",
+  "version": 2,
+  "updatedAt": "2026-12-30",
   "entries": [
     {
       "id": "catalog-dbku",
@@ -134,6 +134,318 @@
         "detailAndEpisodes": "detail page loaded; five source groups listed",
         "hlsManifest": "pass",
         "sampleSegment": "HTTP 200 in browser media requests"
+      }
+    },
+    {
+      "id": "catalog-dyttzy",
+      "name": "电影天堂资源",
+      "base": "https://caiji.dyttzyapi.com",
+      "referer": "https://caiji.dyttzyapi.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MAC_CMS_API",
+        "method": "GET",
+        "urlTemplate": "{base}/api.php/provide/vod/?ac=detail&wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "json",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "雀骨",
+        "status": "verified",
+        "search": "ac=detail&wd=雀骨 命中 vod_name=雀骨 total=1",
+        "detailAndEpisodes": "播放源 1 组 28 集",
+        "hlsManifest": "主清单 index.m3u8 -> 变体 3000k/hls/mixed.m3u8（674 分片），均 HTTP 200",
+        "sampleSegment": "首分片 HTTP 200，891684 字节，首字节 0x47（真 TS）"
+      }
+    },
+    {
+      "id": "catalog-lzi",
+      "name": "量子资源",
+      "base": "https://cj.lziapi.com",
+      "referer": "https://cj.lziapi.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MAC_CMS_API",
+        "method": "GET",
+        "urlTemplate": "{base}/api.php/provide/vod/?ac=detail&wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "json",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "雀骨",
+        "status": "verified",
+        "search": "ac=detail&wd=雀骨 命中 vod_name=雀骨 total=222；换「南部档案」total=230，确认 wd 生效",
+        "detailAndEpisodes": "播放源 1 组 28 集",
+        "hlsManifest": "主清单 index.m3u8 -> 变体 2000k/hls/mixed.m3u8（679 分片），均 HTTP 200",
+        "sampleSegment": "首分片 HTTP 200，421496 字节，首字节 0x47（真 TS）"
+      }
+    },
+    {
+      "id": "catalog-ffzy",
+      "name": "非凡资源",
+      "base": "https://cj.ffzyapi.com",
+      "referer": "https://cj.ffzyapi.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MAC_CMS_API",
+        "method": "GET",
+        "urlTemplate": "{base}/api.php/provide/vod/?ac=detail&wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "json",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "雀骨",
+        "status": "verified",
+        "search": "ac=detail&wd=雀骨 命中 vod_name=雀骨 total=1",
+        "detailAndEpisodes": "播放源 1 组 28 集",
+        "hlsManifest": "主清单 index.m3u8 -> 变体 3000k/hls/mixed.m3u8（674 分片），均 HTTP 200",
+        "sampleSegment": "首分片 HTTP 200，808964 字节，首字节 0x47（真 TS）"
+      }
+    },
+    {
+      "id": "catalog-jyzy",
+      "name": "金鹰资源",
+      "base": "https://jyzyapi.com",
+      "referer": "https://jyzyapi.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MAC_CMS_API",
+        "method": "GET",
+        "urlTemplate": "{base}/api.php/provide/vod/?ac=detail&wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "json",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "雀骨",
+        "status": "verified",
+        "search": "ac=detail&wd=雀骨 命中 vod_name=雀骨 total=1",
+        "detailAndEpisodes": "播放源 1 组 28 集",
+        "hlsManifest": "清单 hd.kuktxu.com/play/.../index.m3u8，741 分片，声明 #EXT-X-KEY:METHOD=AES-128",
+        "sampleSegment": "密钥 enc.key HTTP 200 取到 16 字节；分片 HTTP 200，785104 字节"
+      }
+    },
+    {
+      "id": "catalog-hongniu",
+      "name": "红牛资源",
+      "base": "https://www.hongniuzy2.com",
+      "referer": "https://www.hongniuzy2.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MAC_CMS_API",
+        "method": "GET",
+        "urlTemplate": "{base}/api.php/provide/vod/?ac=detail&wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "json",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "雀骨",
+        "status": "verified",
+        "search": "ac=detail&wd=雀骨 命中 vod_name=雀骨 total=1",
+        "detailAndEpisodes": "播放源 1 组 28 集",
+        "hlsManifest": "清单 hn.bfvvs.com/play/.../index.m3u8，741 分片，声明 #EXT-X-KEY:METHOD=AES-128",
+        "sampleSegment": "密钥 enc.key HTTP 200 取到 16 字节；分片 HTTP 200，785104 字节"
+      }
+    },
+    {
+      "id": "catalog-yingxi",
+      "name": "影夕影视",
+      "base": "https://yingxivod.com",
+      "referer": "https://yingxivod.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "CUSTOM",
+        "method": "GET",
+        "urlTemplate": "{base}/index.php/vod/search.html?wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "auto",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "雀骨",
+        "status": "verified",
+        "search": "搜索页 HTTP 200，页面含「雀骨」18 次，服务端渲染详情链接 /vod/detail/id/271621.html",
+        "detailAndEpisodes": "详情页列出 84 个播放链接（多播放源）",
+        "hlsManifest": "播放页 player_aaaa 里 base64 混淆，按 base64→percent-decode 解出 /yxplay/<token> 主清单；主清单 -> 变体 .m3u8（886 分片）均 HTTP 200",
+        "sampleSegment": "首分片 /yxplay/<token>.ts HTTP 200，998092 字节，首字节 0x47；不带 Referer 也通"
+      }
+    },
+    {
+      "id": "catalog-haopianwang",
+      "name": "好片严选",
+      "base": "https://haopianwang.com",
+      "referer": "https://haopianwang.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MACCMS",
+        "method": "GET",
+        "urlTemplate": "{base}/vodsearch.html?wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "auto",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "凡人修仙传",
+        "status": "verified",
+        "search": "搜索页 HTTP 200，命中 /voddetail/1507.html",
+        "detailAndEpisodes": "播放页 /vodplay/1507-1-N.html 共 35 集，播放页 iframe 内明文列出多条 m3u8",
+        "hlsManifest": "主线路 v.fengbao14.com/.../index.m3u8 无嵌套 1163 分片 HTTP 200；备用 hn.bfvvs.com 线路为 AES-128（密钥 16B 可取）同样通过；jisuzyv/xluuss 线路两出口均 444",
+        "sampleSegment": "首分片 HTTP 200，548960 字节，首字节 0x47（真 TS）"
+      }
+    },
+    {
+      "id": "catalog-appmovie",
+      "name": "APP影院",
+      "base": "https://www.appmovie.art",
+      "referer": "https://www.appmovie.art/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MACCMS",
+        "method": "GET",
+        "urlTemplate": "{base}/index.php/vod/search.html?wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "maccms",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "凡人修仙传",
+        "status": "verified",
+        "search": "搜索页 HTTP 200，命中 /index.php/vod/detail/id/299271.html",
+        "detailAndEpisodes": "5 条播放线路（sid/1-5），sid/1 下 187 集",
+        "hlsManifest": "可用线路 sid/3 v6.gghhij.com 主清单 -> 1000k_720/hls/index.m3u8（551 分片）、sid/5 v6.qqqrst.com -> 2000k_1080/hls（572 分片），均 HTTP 200；sid/1 xluuss、sid/2 gsuus、sid/4 jisuzyv 两出口均 444",
+        "sampleSegment": "首分片 HTTP 200，243460 字节，首字节 0x47（真 TS）"
+      }
+    },
+    {
+      "id": "catalog-madouse",
+      "name": "猫逗影视",
+      "base": "http://madouse.la",
+      "referer": "http://madouse.la/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MACCMS",
+        "method": "GET",
+        "urlTemplate": "{base}/index.php/vod/search.html?wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "maccms",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "斗罗大陆",
+        "status": "verified",
+        "search": "搜索页 HTTP 200：斗罗大陆命中 7 条、狂飙 24 条，两个片名结果集不同（wd 生效）",
+        "detailAndEpisodes": "detail/id/617413.html 列出 4 个播放页（sid/1 nid/1..4）",
+        "hlsManifest": "播放页明文列出 m3u8（无 base64 混淆）：98jpm3u8.vip/20261109/9027eca6df5afa89/index.m3u8，清单声明 #EXT-X-KEY:METHOD=AES-128，密钥取到 16 字节，54 分片，清单链 1 层",
+        "sampleSegment": "第 0/2/5 分片分别 3423296 / 3249584 / 1692384 字节，HTTP 200（大小随分片变化，非占位分片）"
+      }
+    },
+    {
+      "id": "catalog-fhapi9",
+      "name": "风华资源",
+      "base": "http://fhapi9.com",
+      "referer": "http://fhapi9.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MACCMS",
+        "method": "GET",
+        "urlTemplate": "{base}/index.php/vod/search.html?wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "maccms",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "庆余年",
+        "status": "verified",
+        "search": "搜索页 HTTP 200：斗罗大陆 43 条、狂飙 50 条，结果集不同（wd 生效）；伪静态 /vodsearch/{kw}-----------.html 同样 200",
+        "detailAndEpisodes": "detail/id/189177.html 1 个播放页（采集前台按集拆页）",
+        "hlsManifest": "外层 v202509.fhv2026.com 单分片主清单 → 下钻 b.v155p.com/.../1500kb/hls（94 分片，明文）；另一路 b.v155p.com/.../2000kb/hls 623 分片，AES-128 密钥 16B 可取",
+        "sampleSegment": "庆余年线路明文 TS 首字节 0x47，1175752 字节；换分片 1246628 / 879088 字节；斗罗大陆线路走加密同样通过"
+      }
+    },
+    {
+      "id": "catalog-jingpinx",
+      "name": "精品影视",
+      "base": "http://www.jingpinx.com",
+      "referer": "http://www.jingpinx.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MACCMS",
+        "method": "GET",
+        "urlTemplate": "{base}/index.php/vod/search.html?wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "maccms",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "庆余年",
+        "status": "verified",
+        "search": "搜索页 HTTP 200：斗罗大陆 12 条、狂飙 12 条，结果集不同（wd 生效）",
+        "detailAndEpisodes": "play/id/123597/sid/1/nid/4..6 多个播放页可选",
+        "hlsManifest": "aim3u8.vip/20261209/.../index.m3u8 声明 #EXT-X-KEY:METHOD=AES-128，密钥取到 16 字节，88~121 分片；METHOD=NONE 的线路为明文 TS",
+        "sampleSegment": "第 0/3/7 分片分别 543132 / 384084 / 1641440 字节，HTTP 200（大小随分片变化，非占位分片）"
+      }
+    },
+    {
+      "id": "catalog-lsbzy",
+      "name": "蓝豆资源",
+      "base": "https://apilsbzy1.com",
+      "referer": "https://apilsbzy1.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MACCMS",
+        "method": "GET",
+        "urlTemplate": "{base}/index.php/vod/search.html?wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "maccms",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-30",
+        "title": "庆余年",
+        "status": "verified",
+        "search": "搜索页 HTTP 200：斗罗大陆 50 条、狂飙 15 条，结果集不同（wd 生效）",
+        "detailAndEpisodes": "detail/id/339611.html 1 个播放页",
+        "hlsManifest": "lsbbf11.com 外层单分片主清单 → 下钻 lsbbf11.com/20261117/5VIs7Tdd/1500kb/hls/index.m3u8（28 分片，无 KEY）",
+        "sampleSegment": "首分片 HTTP 200，588252 字节，首字节 0x47（真 TS）"
       }
     }
   ]

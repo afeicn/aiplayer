@@ -44,3 +44,10 @@
 - 跑过：`./gradlew testDebugUnitTest assembleDebug` 退出码 0；WebLinkResolverTest 34 tests / 0 failures（新增 base64 解码、候选接入+referer、非流内容忽略 3 条）。首跑 2 失败（正则漏 JSON 引号键），修复后复跑全绿。
 - 真机（172.16.0.53，新 transport adb-798561d6-m18BVH）：失败 tab 全部重试 → 下载中 (1) → 已完成 (1) 528.7 MB → 播放进度前进、画面正常（/tmp/player.png）。
 - 没跑：`_fei/verify.mjs`（不识别 Gradle 入口，沿用 gradle 直跑）；其他混淆站点抽样。
+
+## 2026-12-30 · T-0034~T-0038 AI 自定义端点 / 设置页 v3 / 新订阅源 / 发现页下载入口 / 清单协议
+
+- 跑过：`./gradlew testDebugUnitTest assembleDebug` 多次退出码 0（含 767 条既有单测）。新增 `AiEndpointTest` 9 条（地址规范化 4 + 测试结果解读 5）、`SourceCatalogSyncTest` 4 条（http/https 都收、非 http 丢掉、partial 丢掉、末尾斜杠去掉；`TEST-com.afeicn.aiplayer.SourceCatalogSyncTest.xml` tests=4 skipped=0 failures=0 errors=0）。
+- 真机（172.16.0.53，transport adb-798561d6-m18BVH）：`adb install -r` Success。设置页 v3：/tmp/v3-1-home.png（主页三张摘要卡，「共 6 个站点 · 4 个长期不可用」红色段单独着色）、/tmp/v3-2-sources.png、/tmp/v3-4-downloads.png、/tmp/v3-5-parse.png、/tmp/v3-3-backhome.png（系统返回键回主页不退出设置）。发现页：/tmp/t0038-1-discover.png 顶栏出现下载钮 → /tmp/t0038-3-downloads.png 进入下载管理。清单：/tmp/t0039-1-catalog17.png 显示「17 个已核验来源」（放开 http 前是 14）。
+- 订阅源判定：`python3 -I /tmp/srccheck/verify_stream.py` / `verify_maccms.py` 逐条退出码 0；每条跑 `--seg-index 0/2/5`（或 0/3/7）确认分片大小随分片变化；搜索侧跑双片名对比确认 wd 生效。
+- 没跑：`_fei/verify.mjs`（不识别 Gradle 入口，沿用 gradle 直跑）；qwen 端点的真机「测试连接」（需用户 Key，DeepSeek 端点已点通）；发现页提交下载后角标数字增长（当时设备上 5 个老源全部网络异常，搜索 0 条，没有结果卡可点）；新 12 条源在 App 内的实际搜索与播放。

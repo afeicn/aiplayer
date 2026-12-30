@@ -50,7 +50,7 @@ object AppContainer {
 
     /** 已开启且配了 Key 才返回客户端；否则 null（不调模型）。 */
     fun aiClientOrNull(): DeepSeekClient? =
-        if (aiSettings.usable()) DeepSeekClient(HttpLlmTransport(), aiSettings.apiKey(), aiSettings.model()) else null
+        if (aiSettings.usable()) DeepSeekClient(HttpLlmTransport(aiSettings.baseUrl()), aiSettings.apiKey(), aiSettings.model()) else null
 
     /** 搜索兜底：包一层 [aiClientOrNull]，不可用返回 null。 */
     fun aiSearchFallbackOrNull(): AiSearchFallback? = aiClientOrNull()?.let { client ->

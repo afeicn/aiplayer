@@ -1,5 +1,6 @@
 package com.afeicn.aiplayer.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -28,6 +29,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +49,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -233,13 +240,16 @@ fun DiscoverScreen(
     onDownloadResult: (AggregatedVod, SourceHit) -> Unit,
     // 卡片滚进视野时索要海报（海报异步贴上来，没命中就留占位图）
     onNeedPoster: (AggregatedVod) -> Unit = {},
+    // 这一页也能直接提交下载，顶栏就得给下载管理入口和进行中的数量，否则只能退回首页。
+    onDownloads: (() -> Unit)? = null,
+    downloadCount: Int = 0,
     onSources: () -> Unit
 ) {
     val focus = LocalFocusManager.current
     // 只看关键词是否为空：清空输入框就回到推荐首屏，不用管上一次搜索的残留结果。
     val showIntro = query.isBlank() && !state.searching
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader("发现", onSources = onSources)
+        ScreenHeader("发现", onDownloads = onDownloads, onSources = onSources, downloadCount = downloadCount)
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, bottom = ListBottomSpace),
@@ -1398,18 +1408,142 @@ private fun LazyItemScope.DownloadRow(task: OfflineDownload, onOpen: () -> Unit,
 
 // ==================== 设置（订阅源管理 + AI 智能解析） ====================
 
-/** 设置页分组标题：统一字号与间距，右侧可挂计数/说明。 */
+// ---------- 设置页统一构件（4/8dp 节奏：组间 24、组内 10、卡内 10） ----------
+
+/**
+ * 分组标题：左侧 3dp 竖条给长列表一个可扫读的锚点，右侧挂计数或组级动作。
+ * 组间距离由「组标题自己的 top padding + LazyColumn 的 10dp 间距」凑成约 24dp。
+ */
 @Composable
-private fun SettingsSectionHeader(title: String, trailing: String? = null) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+private fun SettingsGroup(title: String, count: String? = null, action: (@Composable () -> Unit)? = null) {
+    val palette = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(3.dp).height(14.dp).clip(CircleShape).background(palette.primary))
+        Spacer(Modifier.width(8.dp))
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         Spacer(Modifier.weight(1f))
-        if (trailing != null) {
-            Text(trailing, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (count != null) {
+            Text(count, fontSize = 12.sp, color = palette.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
         }
+        action?.invoke()
+    }
+}
+
+/** 统一卡片外壳：底色、圆角、高度、14dp 内边距、10dp 行距都收在这里，卡片自己不再各写一套。 */
+@Composable
+private fun SettingsCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape,
+        tonalElevation = 2.dp, modifier = modifier) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+/** 卡片头：38dp 圆形图标容器 + 20dp 图标（全页只有这一种尺寸），右侧可挂开关或按钮。 */
+@Composable
+private fun SettingsCardHeader(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String,
+                               subtitle: String? = null, trailing: (@Composable () -> Unit)? = null) {
+    val palette = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(color = palette.primaryContainer, shape = CircleShape) {
+            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = palette.primary, modifier = Modifier.size(20.dp))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            if (subtitle != null) {
+                Text(subtitle, fontSize = 11.sp, lineHeight = 16.sp, color = palette.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        trailing?.invoke()
+    }
+}
+
+/** 「标题 + 说明 + 开关」行：整行可点（开关的触控目标只有 28dp 高，靠整行补足点击区）。 */
+@Composable
+private fun SettingsSwitchRow(title: String, subtitle: String? = null,
+                              checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clip(cardShape).clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 14.sp)
+            if (subtitle != null) {
+                Text(subtitle, fontSize = 11.sp, lineHeight = 16.sp, color = palette.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = Modifier.height(28.dp))
+    }
+}
+
+/** 「标题 + 说明 + 动作」行：动作统一右对齐；危险动作走 error 色，不只靠文字区分。 */
+@Composable
+private fun SettingsActionRow(title: String, subtitle: String? = null, actionText: String,
+                              onClick: () -> Unit, destructive: Boolean = false) {
+    val palette = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 14.sp)
+            if (subtitle != null) {
+                Text(subtitle, fontSize = 11.sp, lineHeight = 16.sp, color = palette.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+            Text(actionText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = if (destructive) palette.error else palette.primary)
+        }
+    }
+}
+
+/** 组内分隔线：只在同一张卡里分段时用，卡片之间不再画线。 */
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+/** 设置页层级：主页只放三张摘要卡，具体配置都在子页里。 */
+private enum class SettingsTab { Home, Sources, Downloads, Parse }
+
+/**
+ * 主页摘要行：图标 + 标题 + 当前取值，点行进子页。
+ * 副标题写「现在用的是什么」，不进子页也能确认档位、模型、站点数。
+ */
+@Composable
+private fun SettingsNavRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    summary: AnnotatedString,
+    onClick: () -> Unit
+) {
+    val palette = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(cardShape).clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(color = palette.primaryContainer, shape = RoundedCornerShape(13.dp)) {
+            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = palette.primary, modifier = Modifier.size(20.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text(summary, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = palette.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Default.ChevronRight, "进入$title", tint = palette.onSurfaceVariant,
+            modifier = Modifier.size(20.dp))
     }
 }
 
@@ -1430,12 +1564,14 @@ fun SourcesScreen(
     onAdd: () -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onLongPressRow: (String) -> Unit,
+    onEnterManage: () -> Unit,
     onToggleSelect: (String) -> Unit,
     onToggleSelectAll: () -> Unit,
     onExitManage: () -> Unit,
     onRequestDeleteSelected: () -> Unit,
     onReprobe: (String) -> Unit,
-    onSaveAi: (Boolean, String, String) -> Unit,
+    onSaveAi: (Boolean, String, String, String) -> Unit,
+    onTestAi: () -> Unit,
     onDismissProbe: () -> Unit,
     // 播放缓存卡片：当前占用文案 + 清理动作（独立目录、LRU 2 GB，和下载缓存互不影响）。
     playbackCacheText: String = "",
@@ -1444,11 +1580,30 @@ fun SourcesScreen(
     downloadPaceId: String = "standard",
     onDownloadPace: (String) -> Unit = {}
 ) {
+    var tab by rememberSaveable { mutableStateOf(SettingsTab.Home) }
     var howToAddExpanded by remember { mutableStateOf(false) }
-    val motionOn = rememberMotionEnabled()
+    val palette = MaterialTheme.colorScheme
+
+    // 子页的返回箭头和系统返回键都先回设置主页，不直接退出设置页。
+    val backToHome: () -> Unit = {
+        if (state.managing) onExitManage()
+        tab = SettingsTab.Home
+    }
+    BackHandler(enabled = tab != SettingsTab.Home) { backToHome() }
+
+    val pageTitle = when (tab) {
+        SettingsTab.Home -> "设置"
+        SettingsTab.Sources -> "订阅源"
+        SettingsTab.Downloads -> "下载"
+        SettingsTab.Parse -> "解析与海报"
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        ScreenHeader("设置", onBack = if (state.managing) onExitManage else onBack)
-        if (state.managing) {
+        ScreenHeader(pageTitle, onBack = when {
+            state.managing -> onExitManage
+            tab != SettingsTab.Home -> backToHome
+            else -> onBack
+        })
+        if (tab == SettingsTab.Sources && state.managing) {
             Row(
                 Modifier.padding(horizontal = ScreenPadding).padding(top = 2.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1474,6 +1629,38 @@ fun SourcesScreen(
                 Modifier.padding(horizontal = ScreenPadding),
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        // 主页三张卡的副标题：先算好再进列表，LazyListScope 里读不到 CompositionLocal。
+        val muted = SpanStyle(color = palette.onSurfaceVariant)
+        val unhealthy = state.rows.count { it.source.enabled && !it.healthy }
+        val sourceSummary = buildAnnotatedString {
+            if (state.rows.isEmpty()) {
+                withStyle(muted) { append("还没有订阅源，点进来添加") }
+            } else {
+                withStyle(muted) { append("共 ${state.rows.size} 个站点") }
+                if (unhealthy > 0) {
+                    withStyle(SpanStyle(color = palette.error)) { append(" · $unhealthy 个长期不可用") }
+                } else {
+                    withStyle(SpanStyle(color = LocalAppColors.current.success)) { append(" · 全部运行正常") }
+                }
+            }
+        }
+        val downloadSummary = buildAnnotatedString {
+            withStyle(muted) {
+                append(DownloadPace.fromId(downloadPaceId).label)
+                if (playbackCacheText.isNotBlank()) append(" · 播放缓存 $playbackCacheText")
+            }
+        }
+        val parseSummary = buildAnnotatedString {
+            withStyle(muted) {
+                append(if (state.ai.enabled) state.ai.model else "AI 未开启")
+                append(" · ")
+                append(when {
+                    !state.posterLookup -> "海报源已关闭"
+                    state.posterSources.none { it.enabled } -> "没有启用的海报源"
+                    else -> "海报源 ${state.posterSources.first { it.enabled }.name}"
+                })
+            }
+        }
         val listState = rememberLazyListState()
         LazyColumn(
             state = listState,
@@ -1482,209 +1669,184 @@ fun SourcesScreen(
             // 键盘弹出时列表视口跟着缩，编辑框出现后主动滚进可见区，保存按钮不会被键盘压住。
             modifier = Modifier.imePadding()
         ) {
-            // 添加按钮和说明卡都进列表：整页一起滚，编辑 AI 卡时上方内容能被完全滚走。
-            if (!state.managing) {
-                item { SettingsSectionHeader("订阅源") }
-                item { HowToAddCard(expanded = howToAddExpanded, onToggle = { howToAddExpanded = !howToAddExpanded }) }
-                item {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        // 半屏宽、居中的紫色主按钮，放在说明卡下方：先看懂怎么加，再按按钮。
-                        PrimaryPill("添加订阅源", Icons.Default.Add, onAdd, Modifier.fillMaxWidth(0.5f))
+            when (tab) {
+                // 主页只留三张摘要卡：副标题直接写当前取值，不进子页也能确认现在的配置。
+                SettingsTab.Home -> {
+                    item {
+                        Surface(color = palette.surface, shape = cardShape, tonalElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Column {
+                                SettingsNavRow(Icons.Default.Language, "订阅源", sourceSummary) {
+                                    tab = SettingsTab.Sources
+                                }
+                                SettingsDivider()
+                                SettingsNavRow(Icons.Default.Download, "下载", downloadSummary) {
+                                    tab = SettingsTab.Downloads
+                                }
+                                SettingsDivider()
+                                SettingsNavRow(Icons.Default.AutoAwesome, "解析与海报", parseSummary) {
+                                    tab = SettingsTab.Parse
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Text("点分组进入子页配置", Modifier.fillMaxWidth().padding(top = 2.dp),
+                            fontSize = 12.sp, textAlign = TextAlign.Center,
+                            color = palette.onSurfaceVariant)
+                    }
+                    item {
+                        // 页脚：版本号取自安装包 versionName，版权署名固定；GitHub 图标跳开源仓库。
+                        val context = LocalContext.current
+                        val version = remember(context) {
+                            runCatching {
+                                context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                            }.getOrNull().orEmpty()
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 30.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(if (version.isNotEmpty()) "AI Player v$version" else "AI Player",
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        // 仓库地址集中在这里；开源后改这一处即可。
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW,
+                                                    Uri.parse("https://github.com/afeicn/aiplayer"))
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(painterResource(R.drawable.ic_github), "开源仓库",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("© 2026 afeicn · 供AI爱好者研究交流学习使用",
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
-                item {
-                    Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("成功源清单", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text("${state.catalogCount} 个已核验来源", fontSize = 12.sp,
+                SettingsTab.Sources -> {
+                    // 加源是主操作放最前，说明卡收在按钮下面，清单卡收尾。
+                    item {
+                        PrimaryPill("添加订阅源", Icons.Default.Add, onAdd, Modifier.fillMaxWidth())
+                    }
+                    item { HowToAddCard(expanded = howToAddExpanded, onToggle = { howToAddExpanded = !howToAddExpanded }) }
+                    item {
+                        SettingsCard {
+                            SettingsCardHeader(Icons.Default.Verified, "成功源清单",
+                                subtitle = "${state.catalogCount} 个已核验来源，来自社区验证过的站点")
+                            SettingsSwitchRow("启动时自动同步", "清单更新后在下次启动时同步",
+                                checked = state.catalogAutoSync, onCheckedChange = onSetCatalogAutoSync)
+                            state.catalogSyncMessage?.let {
+                                Text(it, fontSize = 11.sp, lineHeight = 16.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("启动时自动同步", fontSize = 13.sp,
-                                    modifier = Modifier.weight(1f))
-                                Switch(checked = state.catalogAutoSync, onCheckedChange = onSetCatalogAutoSync,
-                                    modifier = Modifier.height(28.dp))
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    state.catalogSyncMessage ?: "清单更新后会在下次启动时同步。",
-                                    Modifier.weight(1f), fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                // 必须给固定宽度：PrimaryPill 内部 fillMaxWidth，
-                                // 不给宽度会把 weight(1f) 的说明文字挤成一列竖排（真机踩过）。
-                                PrimaryPill(
-                                    text = if (state.catalogSyncing) "同步中…" else "手动同步",
-                                    onClick = onSyncCatalog,
-                                    modifier = Modifier.width(112.dp),
-                                    enabled = !state.catalogSyncing
-                                )
+                            SettingsDivider()
+                            SettingsActionRow("手动更新清单", "立刻拉取一次已核验来源",
+                                actionText = if (state.catalogSyncing) "同步中…" else "同步",
+                                onClick = onSyncCatalog)
+                        }
+                    }
+                    if (state.probing != null) {
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("正在探测「${state.probing}」的搜索入口…",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                             }
                         }
                     }
-                }
-            }
-            if (state.probing != null) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("正在探测「${state.probing}」的搜索入口…",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                    }
-                }
-            }
-            if (state.rows.isEmpty() && state.probing == null) {
-                item {
-                    Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
-                        RevealOnEnter {
-                            Text("还没有订阅源，点上面「添加订阅源」开始", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.rows.isEmpty() && state.probing == null) {
+                        item {
+                            Box(Modifier.fillMaxWidth().height(140.dp), contentAlignment = Alignment.Center) {
+                                RevealOnEnter {
+                                    Text("还没有订阅源，点上面「添加订阅源」开始", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
+                    if (state.rows.isNotEmpty()) {
+                        // 管理模式以前只能长按进入，这里给一个明面上的入口（长按仍然有效）。
+                        item {
+                            SettingsGroup("我的订阅源", "共 ${state.rows.size} 个站点", action = {
+                                TextButton(onClick = onEnterManage,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                    Text("管理", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                                }
+                            })
+                        }
+                    }
+                    items(state.rows, key = { it.source.id }) { row ->
+                        SourceRow(row,
+                            managing = state.managing,
+                            selected = state.selection.isSelected(row.source.id),
+                            onToggle = { onToggle(row.source.id, it) },
+                            onLongPress = { onLongPressRow(row.source.id) },
+                            onClickWhenManaging = { onToggleSelect(row.source.id) },
+                            onReprobe = { onReprobe(row.source.id) })
+                    }
                 }
-            }
-            if (state.rows.isNotEmpty()) {
-                item { SettingsSectionHeader("我的订阅源", "共 ${state.rows.size} 个站点") }
-            }
-            items(state.rows, key = { it.source.id }) { row ->
-                SourceRow(row,
-                    managing = state.managing,
-                    selected = state.selection.isSelected(row.source.id),
-                    onToggle = { onToggle(row.source.id, it) },
-                    onLongPress = { onLongPressRow(row.source.id) },
-                    onClickWhenManaging = { onToggleSelect(row.source.id) },
-                    onReprobe = { onReprobe(row.source.id) })
-            }
-            // 下载区：防风控排最前，其余按「网络 → 命名 → 缓存」排；分组标题统一用 SettingsSectionHeader。
-            item { SettingsSectionHeader("下载") }
-            item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // 防风控策略：限制同时下载集数与按站点分片并发，避免高并发触发站点封 IP。
-                        Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
-                            Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("防风控策略", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text(
-                                    "同时下载太多集、分片并发太猛容易被站点封 IP。这里限制并发和请求节奏；下载慢时换保守档更稳。",
-                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    DownloadPace.entries.forEach { pace ->
-                                        FilterChip(
-                                            selected = downloadPaceId == pace.id,
-                                            onClick = { onDownloadPace(pace.id) },
-                                            label = { Text(pace.label, fontSize = 13.sp) }
-                                        )
-                                    }
-                                }
-                                Text(
-                                    when (DownloadPace.fromId(downloadPaceId)) {
-                                        DownloadPace.FAST -> "不限同时下载集数，每站点最多 24 路分片，节奏最快、最容易被防护。"
-                                        DownloadPace.STANDARD -> "同时最多 2 集，每站点 6 路分片、请求间隔 0.12 秒。"
-                                        DownloadPace.CONSERVATIVE -> "同时只下 1 集，每站点 2 路分片、请求间隔 0.5 秒，最不容易触发防护。"
-                                    },
-                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("允许移动数据下载", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("开启后没有 Wi-Fi 也会继续下载，可能产生流量费用。",
-                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Switch(checked = allowMobileData, onCheckedChange = onSetAllowMobileData,
-                                    modifier = Modifier.height(28.dp))
-                            }
-                        }
-                        Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("下载完自动整理剧集名", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("下载完成后把源站的长标题整理成「剧名 第N集」，改过的名字可以撤销。",
-                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Switch(checked = tidyNaming, onCheckedChange = onSetTidyNaming,
-                                    modifier = Modifier.height(28.dp))
-                            }
-                        }
-                        Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("播放缓存", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("在线播放的分片单独存放，超过 2 GB 自动淘汰最久没看的。当前占用 ${playbackCacheText}。",
-                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                TextButton(onClick = onClearPlaybackCache) {
-                                    Text("清理播放缓存", fontSize = 13.sp)
+                SettingsTab.Downloads -> {
+                    // 带档位选择的防风控单独成卡，三个纯开关合并成一张卡按行排。
+                    item {
+                        SettingsCard {
+                            SettingsCardHeader(Icons.Default.Shield, "防风控策略",
+                                subtitle = "同时下太多集、分片并发太猛容易被站点封 IP；下载慢时换保守档更稳。")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                DownloadPace.entries.forEach { pace ->
+                                    FilterChip(
+                                        selected = downloadPaceId == pace.id,
+                                        onClick = { onDownloadPace(pace.id) },
+                                        label = { Text(pace.label, fontSize = 13.sp) }
+                                    )
                                 }
                             }
+                            Text(
+                                when (DownloadPace.fromId(downloadPaceId)) {
+                                    DownloadPace.FAST -> "不限同时下载集数，每站点最多 24 路分片，节奏最快、最容易被防护。"
+                                    DownloadPace.STANDARD -> "同时最多 2 集，每站点 6 路分片、请求间隔 0.12 秒。"
+                                    DownloadPace.CONSERVATIVE -> "同时只下 1 集，每站点 2 路分片、请求间隔 0.5 秒，最不容易触发防护。"
+                                },
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        SettingsSectionHeader("解析与海报")
+                    }
+                    item {
+                        SettingsCard {
+                            SettingsSwitchRow("允许移动数据下载", "没有 Wi-Fi 也会继续下载，可能产生流量费用",
+                                checked = allowMobileData, onCheckedChange = onSetAllowMobileData)
+                            SettingsDivider()
+                            SettingsSwitchRow("下载完自动整理剧集名", "把源站长标题整理成「剧名 第N集」，改过的名字可以撤销",
+                                checked = tidyNaming, onCheckedChange = onSetTidyNaming)
+                            SettingsDivider()
+                            SettingsActionRow("播放缓存",
+                                "在线播放的分片单独存放，超过 2 GB 自动淘汰最久没看的；当前占用 ${playbackCacheText}",
+                                actionText = "清理", onClick = onClearPlaybackCache)
+                        }
+                    }
+                }
+                SettingsTab.Parse -> {
+                    // AI 接口在前（决定探测能不能兜底），海报源在后。
+                    item { AiSettingsCard(state.ai, state.aiTest, onSaveAi, onTestAi, listState) }
+                    item {
                         PosterSourceCard(
                             state.posterLookup, state.posterSources,
                             onSetEnabled = onSetPosterLookup, onAdd = onAddPosterSource,
                             onRemove = onRemovePosterSource, onSetSourceEnabled = onSetPosterSourceEnabled,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        AiSettingsCard(state.ai, onSaveAi, listState)
-                    }
-                }
-            item {
-                // 页脚：版本号取自安装包 versionName，版权署名固定；GitHub 图标跳开源仓库。
-                val context = LocalContext.current
-                val version = remember(context) {
-                    runCatching {
-                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                    }.getOrNull().orEmpty()
-                }
-                Column(
-                    Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 30.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(if (version.isNotEmpty()) "AI Player v$version" else "AI Player",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                // 仓库地址集中在这里；开源后改这一处即可。
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW,
-                                            Uri.parse("https://github.com/afeicn/aiplayer"))
-                                    )
-                                }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Icon(painterResource(R.drawable.ic_github), "开源仓库",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("© 2026 afeicn · 供AI爱好者研究交流学习使用",
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1774,8 +1936,8 @@ private fun HowToAddCard(expanded: Boolean, onToggle: () -> Unit) {
         Column(Modifier.clip(cardShape).clickable(onClick = onToggle).padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(color = palette.primaryContainer, shape = CircleShape) {
-                    Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Lightbulb, null, tint = palette.primary, modifier = Modifier.size(18.dp))
+                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Lightbulb, null, tint = palette.primary, modifier = Modifier.size(20.dp))
                     }
                 }
                 Spacer(Modifier.width(10.dp))
@@ -1876,22 +2038,11 @@ private fun PosterSourceCard(
     val palette = MaterialTheme.colorScheme
     var draft by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
-    Surface(color = palette.surface, shape = cardShape, tonalElevation = 2.dp, modifier = modifier) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = palette.primaryContainer, shape = CircleShape) {
-                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Image, null, tint = palette.primary, modifier = Modifier.size(20.dp))
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("统一海报源", fontWeight = FontWeight.SemiBold)
-                    Text("海报按剧名从这里查 · 查不到再用原站图，匹配上的结果会长期缓存",
-                        fontSize = 11.sp, color = palette.onSurfaceVariant)
-                }
-                Switch(checked = enabled, onCheckedChange = onSetEnabled, modifier = Modifier.height(28.dp))
-            }
+    SettingsCard(modifier = modifier) {
+            SettingsCardHeader(Icons.Default.Image, "统一海报源",
+                subtitle = "海报按剧名从这里查，查不到再用原站图；匹配上的结果会长期缓存",
+                trailing = { Switch(checked = enabled, onCheckedChange = onSetEnabled,
+                    modifier = Modifier.height(28.dp)) })
             if (enabled) {
                 Surface(color = palette.surfaceVariant.copy(alpha = .45f),
                     shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1904,17 +2055,26 @@ private fun PosterSourceCard(
                         sources.forEachIndexed { index, source ->
                             if (index > 0) HorizontalDivider(color = palette.outlineVariant)
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(source.name, fontSize = 13.sp)
-                                    Text(if (source.enabled) "已启用" else "已停用",
-                                        fontSize = 11.sp, color = palette.onSurfaceVariant)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(source.name, fontSize = 13.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            if (source.enabled) Icons.Default.CheckCircle
+                                            else Icons.Default.RemoveCircleOutline,
+                                            null, tint = palette.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (source.enabled) "已启用" else "已停用",
+                                            fontSize = 11.sp, color = palette.onSurfaceVariant)
+                                    }
                                 }
                                 Switch(checked = source.enabled,
                                     onCheckedChange = { onSetSourceEnabled(source.id, it) },
                                     modifier = Modifier.height(24.dp))
-                                IconButton(onClick = { onRemove(source.id) }, modifier = Modifier.size(34.dp)) {
+                                // 删除钮给到 40dp 触控区，并用 error 色区分危险动作（不只靠图标形状）。
+                                IconButton(onClick = { onRemove(source.id) }, modifier = Modifier.size(40.dp)) {
                                     Icon(Icons.Default.DeleteOutline, "删除海报源 ${source.name}",
-                                        modifier = Modifier.size(18.dp))
+                                        tint = palette.error, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1944,85 +2104,110 @@ private fun PosterSourceCard(
                     }
                 }
                 notice?.let {
-                    Text(it, fontSize = 11.sp, color = palette.error)
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.ErrorOutline, null, tint = palette.error, modifier = Modifier.size(14.dp))
+                        Text(it, fontSize = 11.sp, color = palette.error)
+                    }
                 }
             }
-        }
     }
 }
 
 /**
- * AI 智能解析设置卡（暂时支持 DeepSeek），按设计图不折叠：
- * 标题行带开关（即时生效）；API Key 与模型在子卡里各占一行，点行就地编辑，收起键盘即保存。
+ * AI 智能解析设置卡（OpenAI 兼容接口：DeepSeek、qwen 等），按设计图不折叠：
+ * 标题行带开关（即时生效）；接口地址、API Key 与模型在子卡里各占一行，点行就地编辑。
  *
  * 关掉或 Key 留空时，探测和搜索都不会调模型，主路行为不变；
  * 开启后模型也只提候选——搜索入口要实测通过才会启用源。
  */
 @Composable
-private fun AiSettingsCard(ai: AiSettingsUi, onSave: (Boolean, String, String) -> Unit,
-                           listState: LazyListState) {
+private fun AiSettingsCard(ai: AiSettingsUi, test: AiTestUi,
+                           onSave: (Boolean, String, String, String) -> Unit,
+                           onTest: () -> Unit, listState: LazyListState) {
     val palette = MaterialTheme.colorScheme
     var enabled by remember { mutableStateOf(ai.enabled) }
     var key by remember { mutableStateOf(ai.apiKey) }
     var model by remember { mutableStateOf(ai.model) }
+    var baseUrl by remember { mutableStateOf(ai.baseUrl) }
     var editingKey by remember { mutableStateOf(false) }
     var editingModel by remember { mutableStateOf(false) }
-    // 编辑框改的是草稿，点「保存」才写回 key/model 并落库；「取消」直接丢弃草稿。
+    var editingBase by remember { mutableStateOf(false) }
+    // 编辑框改的是草稿，点「保存」才写回并落库；「取消」直接丢弃草稿。
     var draftKey by remember { mutableStateOf("") }
     var draftModel by remember { mutableStateOf("") }
+    var draftBase by remember { mutableStateOf("") }
     // 就地编辑框出现即抢焦点，等键盘动画落定后把编辑框滚进可见区。
     val keyFocus = remember { FocusRequester() }
     val modelFocus = remember { FocusRequester() }
+    val baseFocus = remember { FocusRequester() }
     val keyReveal = remember { BringIntoViewRequester() }
     val modelReveal = remember { BringIntoViewRequester() }
+    val baseReveal = remember { BringIntoViewRequester() }
     // 滚到按钮行为止：按钮在编辑框下方，按钮露出则编辑框必然也在键盘之上。
     val buttonsReveal = remember { BringIntoViewRequester() }
-    // 进入编辑态就把 AI 卡（列表最后一项）整卡顶到列表视口顶部，
-    // 否则只滚到按钮行，卡片上半截会被上方说明卡裁掉，看着像被遮挡。
-    suspend fun liftCard() {
+    // 编辑态滚动：先把正在编辑的那一行滚进可见区，再确认保存按钮也露出来。
+    // 以前是「整卡顶到视口顶部」，靠的是 AI 卡是列表最后一项；现在海报源排在它后面，
+    // 按最后一项滚会把编辑框推出屏幕（真机踩到），改成按字段自身定位。
+    suspend fun liftCard(field: BringIntoViewRequester) {
         delay(300)
-        listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1)
+        field.bringIntoView()
         buttonsReveal.bringIntoView()
     }
     LaunchedEffect(editingKey) {
-        if (editingKey) { keyFocus.requestFocus(); liftCard() }
+        if (editingKey) { keyFocus.requestFocus(); liftCard(keyReveal) }
     }
     LaunchedEffect(editingModel) {
-        if (editingModel) { modelFocus.requestFocus(); liftCard() }
+        if (editingModel) { modelFocus.requestFocus(); liftCard(modelReveal) }
     }
-    // 开关切换即时落库；Key/模型走草稿 + 保存按钮。
-    fun persist(nextEnabled: Boolean, nextKey: String, nextModel: String) {
-        enabled = nextEnabled; key = nextKey; model = nextModel
-        onSave(nextEnabled, nextKey, nextModel)
+    LaunchedEffect(editingBase) {
+        if (editingBase) { baseFocus.requestFocus(); liftCard(baseReveal) }
+    }
+    // 开关切换即时落库；接口地址/Key/模型走草稿 + 保存按钮。
+    fun persist(nextEnabled: Boolean, nextKey: String, nextModel: String, nextBase: String) {
+        enabled = nextEnabled; key = nextKey; model = nextModel; baseUrl = nextBase
+        onSave(nextEnabled, nextKey, nextModel, nextBase)
     }
     fun saveEdits() {
-        persist(enabled, if (editingKey) draftKey else key, if (editingModel) draftModel else model)
-        editingKey = false; editingModel = false
+        persist(enabled,
+            if (editingKey) draftKey else key,
+            if (editingModel) draftModel else model,
+            if (editingBase) draftBase else baseUrl)
+        editingKey = false; editingModel = false; editingBase = false
     }
 
-    Surface(color = palette.surface, shape = cardShape, tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(vertical = 2.dp)) {
-                Surface(color = palette.primaryContainer, shape = CircleShape) {
-                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.SmartToy, null, tint = palette.primary, modifier = Modifier.size(20.dp))
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("AI 智能解析", fontWeight = FontWeight.SemiBold)
-                    Text("用于搜索入口异常时辅助解析 · 暂时支持 DeepSeek",
-                        fontSize = 11.sp, color = palette.onSurfaceVariant)
-                }
-                Switch(checked = enabled, onCheckedChange = { persist(it, key, model) },
-                    modifier = Modifier.height(28.dp))
-            }
+    SettingsCard(modifier = Modifier.fillMaxWidth()) {
+            SettingsCardHeader(Icons.Default.SmartToy, "AI 智能解析",
+                subtitle = "搜索入口异常时辅助解析 · OpenAI 兼容接口（DeepSeek / qwen 等）",
+                trailing = { Switch(checked = enabled,
+                    onCheckedChange = { persist(it, key, model, baseUrl) },
+                    modifier = Modifier.height(28.dp)) })
             // 子卡：API Key 与模型各一行，点行就地编辑；显示时只给掩码，不露明文。
             Surface(color = palette.surfaceVariant.copy(alpha = .45f), shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 10.dp)) {
+                if (editingBase) {
+                    OutlinedTextField(value = draftBase, onValueChange = { draftBase = it }, singleLine = true,
+                        label = { Text("接口地址") },
+                        placeholder = { Text("https://…/v1/chat/completions") },
+                        trailingIcon = {
+                            if (draftBase.isNotEmpty()) IconButton(onClick = { draftBase = "" },
+                                modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Close, "清空接口地址", modifier = Modifier.size(18.dp))
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        keyboardActions = KeyboardActions(onDone = { saveEdits() }),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().focusRequester(baseFocus).bringIntoViewRequester(baseReveal))
+                } else {
+                    // 行上只给「域名 + 路径」，完整 https:// 前缀留给编辑框，免得长 URL 被省略号吃掉。
+                    SettingValueRow(Icons.Default.Link, "接口地址",
+                        baseUrl.removePrefix("https://").removePrefix("http://"),
+                        valueIsPlaceholder = false,
+                        onClick = { draftBase = baseUrl; editingBase = true })
+                }
+                HorizontalDivider(color = palette.outlineVariant)
                 if (editingKey) {
                     OutlinedTextField(value = draftKey, onValueChange = { draftKey = it }, singleLine = true,
                         label = { Text("API Key") }, placeholder = { Text("sk-…") },
@@ -2061,20 +2246,40 @@ private fun AiSettingsCard(ai: AiSettingsUi, onSave: (Boolean, String, String) -
                         valueIsPlaceholder = model.isBlank(),
                         onClick = { draftModel = model; editingModel = true })
                 }
+                HorizontalDivider(color = palette.outlineVariant)
+                // 测试的就是这三行填的东西，所以按钮和结果都收进同一个子卡，就近显示。
+                Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecondaryPill(if (test.running) "测试中…" else "测试连接",
+                        onClick = { if (!test.running) onTest() }, modifier = Modifier.width(104.dp))
+                    Text(
+                        when {
+                            test.running -> "正在连接…"
+                            test.message.isNotBlank() -> test.message
+                            else -> "验地址、Key 和模型名对不对（测已保存的配置）。"
+                        },
+                        fontSize = 11.sp, lineHeight = 16.sp,
+                        color = when {
+                            test.ok == true -> LocalAppColors.current.success
+                            test.ok == false -> palette.error
+                            else -> palette.onSurfaceVariant
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 }
             }
             // 编辑态出现时才显示保存/取消，非编辑态卡片保持干净。
-            if (editingKey || editingModel) {
+            if (editingKey || editingModel || editingBase) {
                 Row(Modifier.fillMaxWidth().bringIntoViewRequester(buttonsReveal),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryPill("取消", onClick = { editingKey = false; editingModel = false },
+                    SecondaryPill("取消", onClick = { editingKey = false; editingModel = false; editingBase = false },
                         modifier = Modifier.weight(1f))
                     PrimaryPill("保存", onClick = { saveEdits() }, modifier = Modifier.weight(1f))
                 }
             }
-            Text("Key 明文存本机，只在解析触发时发往 api.deepseek.com。",
+            Text("Key 明文存本机，只在解析触发时发往上面这个接口地址。",
                 fontSize = 11.sp, lineHeight = 16.sp, color = palette.onSurfaceVariant)
-        }
     }
 }
 
@@ -2088,8 +2293,11 @@ private fun SettingValueRow(icon: androidx.compose.ui.graphics.vector.ImageVecto
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = palette.primary, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
-        Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        // 名称不压缩、值吃掉剩余宽度：接口地址这类长值以前会把「接口地址」挤成一字一行。
+        Text(label, fontSize = 14.sp, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(10.dp))
         Text(value, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End, modifier = Modifier.weight(1f),
             color = if (valueIsPlaceholder) palette.onSurfaceVariant else palette.onSurface)
         Spacer(Modifier.width(6.dp))
         Icon(Icons.Default.KeyboardArrowRight, null, modifier = Modifier.size(18.dp),
@@ -2118,77 +2326,84 @@ private fun LazyItemScope.SourceRow(
         },
         motionTween(motionOn, Motion.ICON_STATE), label = "healthColor"
     )
+    // 状态不只靠颜色：图标形状本身就分「正常 / 出错 / 停用」，颜色只做加强，色觉异常下也能读。
+    val healthIcon = when {
+        healthyNormal -> Icons.Default.CheckCircle
+        row.source.enabled && !row.healthy -> Icons.Default.ErrorOutline
+        else -> Icons.Default.RemoveCircleOutline
+    }
     // animateItem：删除源时卡片收缩移出、下方补位。
     Surface(modifier = Modifier.animateItem(), color = palette.surface, shape = cardShape, tonalElevation = 2.dp) {
-        Row(
+        Column(
             Modifier.fillMaxWidth()
                 .clip(cardShape)
                 .combinedClickable(
                     onClick = { if (managing) onClickWhenManaging() },
                     onLongClick = onLongPress
                 )
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 管理模式进出：行首复选框 240ms 横向展开/收起，卡片内容随之平滑移动。
-            AnimatedVisibility(
-                visible = managing,
-                enter = expandHorizontally(motionTween(motionOn, Motion.EXPAND)) +
-                    fadeIn(tween(motionDuration(motionOn, Motion.EXPAND))),
-                exit = shrinkHorizontally(motionTween(motionOn, Motion.EXPAND, Motion.EmphasizedAccelerate)) +
-                    fadeOut(tween(motionDuration(motionOn, Motion.EXPAND))),
-                label = "manageCheckbox"
-            ) {
-                Row {
-                    Checkbox(checked = selected, onCheckedChange = { onClickWhenManaging() })
-                    Spacer(Modifier.width(6.dp))
-                }
-            }
-            Surface(color = palette.primaryContainer, shape = RoundedCornerShape(14.dp)) {
-                Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Language, null, tint = palette.primary)
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(row.source.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(2.dp))
-                Text(row.source.base, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontSize = 11.sp, color = palette.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(healthColor))
-                    Spacer(Modifier.width(6.dp))
-                    // 探测结果变化时状态文字原位置淡入切换，列表不整体进 loading。
-                    Crossfade(targetState = row.healthText,
-                        animationSpec = tween(motionDuration(motionOn, Motion.ICON_STATE)),
-                        label = "healthText") { healthText ->
-                        Text(healthText, color = healthColor, fontSize = 11.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // 管理模式进出：行首复选框 240ms 横向展开/收起，卡片内容随之平滑移动。
+                AnimatedVisibility(
+                    visible = managing,
+                    enter = expandHorizontally(motionTween(motionOn, Motion.EXPAND)) +
+                        fadeIn(tween(motionDuration(motionOn, Motion.EXPAND))),
+                    exit = shrinkHorizontally(motionTween(motionOn, Motion.EXPAND, Motion.EmphasizedAccelerate)) +
+                        fadeOut(tween(motionDuration(motionOn, Motion.EXPAND))),
+                    label = "manageCheckbox"
+                ) {
+                    Row {
+                        Checkbox(checked = selected, onCheckedChange = { onClickWhenManaging() })
+                        Spacer(Modifier.width(6.dp))
                     }
                 }
+                Surface(color = palette.primaryContainer, shape = RoundedCornerShape(12.dp)) {
+                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Language, null, tint = palette.primary, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(row.source.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(row.source.base, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = 11.sp, color = palette.onSurfaceVariant)
+                }
+                if (!managing) {
+                    Spacer(Modifier.width(8.dp))
+                    Switch(checked = row.source.enabled, onCheckedChange = onToggle,
+                        modifier = Modifier.height(28.dp))
+                }
             }
-            if (!managing) {
-                // 每行都给重新探测的机会：没搜索规则的补探测，冷却中的探测通过即恢复。
-                Spacer(Modifier.width(8.dp))
-                MiniPill("重新探测", Icons.Default.Refresh, onReprobe)
+            // 状态与「重新探测」收到分割线下面一行：源名和域名不再跟按钮挤在同一横排。
+            SettingsDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(healthIcon, null, tint = healthColor, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
-                Switch(checked = row.source.enabled, onCheckedChange = onToggle, modifier = Modifier.height(28.dp))
+                // 探测结果变化时状态文字原位置淡入切换，列表不整体进 loading。
+                Crossfade(targetState = row.healthText,
+                    animationSpec = tween(motionDuration(motionOn, Motion.ICON_STATE)),
+                    label = "healthText") { healthText ->
+                    Text(healthText, color = healthColor, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                }
+                if (!managing) {
+                    // 每行都给重新探测的机会：没搜索规则的补探测，冷却中的探测通过即恢复。
+                    MiniAction("重新探测", Icons.Default.Refresh, onReprobe)
+                }
             }
         }
     }
 }
 
-/** 源行右侧的小胶囊操作钮（重新探测）。 */
+/** 行内轻量动作钮：图标 + 文字，走 TextButton 的 48dp 触控高度，不用实心胶囊抢主操作的位置。 */
 @Composable
-private fun MiniPill(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+private fun MiniAction(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     val palette = MaterialTheme.colorScheme
-    Surface(color = palette.primaryContainer.copy(alpha = 0.5f), shape = CircleShape,
-        modifier = Modifier.clip(CircleShape).clickable(onClick = onClick)) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = palette.primary, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(text, fontSize = 11.sp, color = palette.primary, fontWeight = FontWeight.Medium)
-        }
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+        Icon(icon, null, tint = palette.primary, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.primary)
     }
 }
