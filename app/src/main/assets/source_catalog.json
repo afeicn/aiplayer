@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 4,
   "updatedAt": "2026-12-30",
   "entries": [
     {
@@ -448,5 +448,58 @@
         "sampleSegment": "首分片 HTTP 200，588252 字节，首字节 0x47（真 TS）"
       }
     }
-  ]
+  ],
+  "posterSources": [
+    {
+      "id": "poster-lzi",
+      "name": "量子资源",
+      "base": "https://cj.lziapi.com",
+      "verifiedAt": "2026-12-30",
+      "verifiedTitle": "仙逆 20 条全带图"
+    },
+    {
+      "id": "poster-dyttzy",
+      "name": "电影天堂资源",
+      "base": "https://caiji.dyttzyapi.com",
+      "verifiedAt": "2026-12-30",
+      "verifiedTitle": "仙逆 4 条全带图"
+    },
+    {
+      "id": "poster-ffzy",
+      "name": "非凡资源",
+      "base": "https://cj.ffzyapi.com",
+      "verifiedAt": "2026-12-30",
+      "verifiedTitle": "仙逆 3 条全带图"
+    },
+    {
+      "id": "poster-jyzy",
+      "name": "金鹰资源",
+      "base": "https://jyzyapi.com",
+      "verifiedAt": "2026-12-30",
+      "verifiedTitle": "仙逆 7 条全带图"
+    },
+    {
+      "id": "poster-hongniu",
+      "name": "红牛资源",
+      "base": "https://www.hongniuzy2.com",
+      "verifiedAt": "2026-12-30",
+      "verifiedTitle": "仙逆 7 条全带图"
+    },
+    {
+      "id": "poster-jingpinx",
+      "name": "精品影视",
+      "base": "http://www.jingpinx.com",
+      "verifiedAt": "2026-12-30",
+      "verifiedTitle": "仙逆 3 条全带图"
+    }
+  ],
+  "contentFilter": {
+    "_说明": "内容筛选词表的增删，跟订阅源同一次同步下发。内置词表打底：Add 是补漏，Remove 是远程修误杀（改这里就行，不用发版）。整段缺省时本机沿用内置词表。",
+    "categoryAdd": ["有码", "网曝", "黑料", "国产sm", "性爱", "国产大制作", "燃烧荷尔蒙", "片商"],
+    "categoryRemove": [],
+    "titleAdd": ["爽操", "偷情", "骚宝", "性服", "榨精", "肉棒", "足交", "巨乳", "白虎", "神鲍", "阳痿", "荡妇", "操少妇", "饥渴", "操到"],
+    "titleRemove": [],
+    "junkAdd": [],
+    "junkRemove": []
+  }
 }

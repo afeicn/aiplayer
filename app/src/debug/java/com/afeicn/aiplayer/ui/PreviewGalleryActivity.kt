@@ -180,8 +180,7 @@ private fun GalleryScreen(
 
         "sources" -> SourcesScreen(previewSourcesState, allowMobileData = false, onSetAllowMobileData = {},
             tidyNaming = true, onSetTidyNaming = {},
-            onSetPosterLookup = {}, onAddPosterSource = { true },
-            onRemovePosterSource = {}, onSetPosterSourceEnabled = { _, _ -> },
+            onSetPosterLookup = {},
             onSetCatalogAutoSync = {}, onSyncCatalog = {},
             onBack = {}, onAdd = {}, onToggle = { _, _ -> },
             onLongPressRow = {}, onEnterManage = {}, onToggleSelect = {}, onToggleSelectAll = {},

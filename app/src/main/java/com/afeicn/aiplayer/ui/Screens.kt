@@ -78,7 +78,9 @@ fun HomeScreen(
     onOpenSeries: (DownloadedSeries) -> Unit,
     onPlay: (DownloadedSeries) -> Unit,
     onPlayRecent: (RecentPlay) -> Unit,
-    onOpenRecent: (RecentPlay) -> Unit
+    onOpenRecent: (RecentPlay) -> Unit,
+    // 「最近浏览」标题右侧的清除入口：这里只负责唤起确认弹窗，真正清除在确认后。
+    onClearRecent: () -> Unit = {}
 ) {
     // 大卡取最近浏览里「播过」的那部（有续播地址、有观看进度或已下载）；
     // 只浏览没播放不算正在播放，兜底最新完成下载的一部。
@@ -170,7 +172,10 @@ fun HomeScreen(
                 }
             }
             if (recentRow.isNotEmpty()) {
-                item { HomeSectionHeader("最近浏览") }
+                item {
+                    HomeSectionHeader("最近浏览",
+                        trailing = { SectionClearButton("清除最近浏览", onClearRecent) })
+                }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(recentRow) { r ->
@@ -196,7 +201,11 @@ fun HomeScreen(
 
 /** 首页栏目标题：主色细条 + 加粗标题，右侧可挂计数胶囊，两栏区共用一套节奏。 */
 @Composable
-private fun HomeSectionHeader(title: String, countLabel: String? = null) {
+private fun HomeSectionHeader(
+    title: String,
+    countLabel: String? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
     val palette = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Box(Modifier.width(4.dp).height(16.dp).clip(CircleShape).background(palette.primary))
@@ -209,6 +218,23 @@ private fun HomeSectionHeader(title: String, countLabel: String? = null) {
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
             }
         }
+        if (trailing != null) {
+            Spacer(Modifier.weight(1f))
+            trailing()
+        }
+    }
+}
+
+/**
+ * 栏目标题右侧的弱化清除钮：图标比正文低一档（onSurfaceVariant 再压 25% 透明度、18dp），
+ * 触控区仍有 34dp；清除这类动作靠确认弹窗兜底，不靠按钮本身显眼。
+ */
+@Composable
+private fun SectionClearButton(label: String, onClick: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    IconButton(onClick = onClick, modifier = Modifier.size(34.dp)) {
+        Icon(Icons.Default.Close, label, tint = palette.onSurfaceVariant.copy(alpha = .75f),
+            modifier = Modifier.size(18.dp))
     }
 }
 
@@ -248,6 +274,8 @@ fun DiscoverScreen(
     val focus = LocalFocusManager.current
     // 只看关键词是否为空：清空输入框就回到推荐首屏，不用管上一次搜索的残留结果。
     val showIntro = query.isBlank() && !state.searching
+    // 失败/跳过源的明细默认收起；状态放在这一层而不是列表项里，滚动来回不丢展开状态。
+    var notesExpanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenHeader("发现", onDownloads = onDownloads, onSources = onSources, downloadCount = downloadCount)
         LazyColumn(
@@ -406,7 +434,17 @@ fun DiscoverScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("正在搜索…", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         } else if (state.results.isNotEmpty()) {
-                            Text("${state.results.size} 部作品", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            // 计数做成小胶囊，跟卡片上的「N 个源」同一语言，比一行灰字更像个结论
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    "${state.results.size} 部作品",
+                                    color = MaterialTheme.colorScheme.primary, fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -424,14 +462,76 @@ fun DiscoverScreen(
                 if (state.error != null) {
                     item { Text(state.error!!, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 }
-                if (state.failedSources > 0) {
+                if (state.failedSources > 0 || state.skippedSources.isNotEmpty()) {
                     // 结果空更要说：全部源冷却/失败时只留一句「没搜到」，用户分不清是没内容还是源挂了。
+                    // 但逐条原因默认收着：十几个源各一句时，这一坨能把结果卡顶出屏幕。
                     item {
-                        Text("${state.failedSources} 个源本次搜索失败，结果可能不全",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        val parts = buildList {
+                            if (state.failedSources > 0) add("${state.failedSources} 个源失败")
+                            if (state.skippedSources.isNotEmpty()) add("${state.skippedSources.size} 个源跳过")
+                        }
+                        // 白卡 + 细描边，跟下面的结果卡同一层；灰底块在浅紫页面上会糊成一片，
+                        // 而且把「展开」顶到第二行，看着像排版坏了。
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                                .clickable { notesExpanded = !notesExpanded }
+                                .padding(start = 12.dp, end = 10.dp, top = 9.dp, bottom = 9.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.Warning, contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "${parts.joinToString(" · ")}，结果可能不全",
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    if (notesExpanded) "收起" else "展开",
+                                    fontSize = 11.sp, color = MaterialTheme.colorScheme.primary
+                                )
+                                Icon(
+                                    if (notesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null, modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            AnimatedVisibility(visible = notesExpanded) {
+                                Column(
+                                    Modifier.padding(top = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.surfaceVariant, thickness = 1.dp
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    if (state.skippedSources.isEmpty()) {
+                                        Text(
+                                            "失败源没有逐条原因（超时或无响应）",
+                                            fontSize = 11.sp, lineHeight = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    state.skippedSources.forEach { line ->
+                                        Text(
+                                            line, fontSize = 11.sp, lineHeight = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                // 搜索降级说明 + 被跳过的源：没结果时更要显示，别让用户以为是「真的没有」。
+                // 搜索降级说明（含内容过滤与自动下线）：这类结论一句话就够，常显不折叠。
                 state.searchNote?.let { note ->
                     item {
                         Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
@@ -1555,9 +1655,6 @@ fun SourcesScreen(
     tidyNaming: Boolean,
     onSetTidyNaming: (Boolean) -> Unit,
     onSetPosterLookup: (Boolean) -> Unit,
-    onAddPosterSource: (String) -> Boolean,
-    onRemovePosterSource: (String) -> Unit,
-    onSetPosterSourceEnabled: (String, Boolean) -> Unit,
     onSetCatalogAutoSync: (Boolean) -> Unit,
     onSyncCatalog: () -> Unit,
     onBack: () -> Unit,
@@ -1654,10 +1751,11 @@ fun SourcesScreen(
             withStyle(muted) {
                 append(if (state.ai.enabled) state.ai.model else "AI 未开启")
                 append(" · ")
+                // 海报源地址由云端清单管，这里只报开关状态和清单条数，不报具体站点。
                 append(when {
                     !state.posterLookup -> "海报源已关闭"
-                    state.posterSources.none { it.enabled } -> "没有启用的海报源"
-                    else -> "海报源 ${state.posterSources.first { it.enabled }.name}"
+                    state.posterSources.isEmpty() -> "海报源待同步"
+                    else -> "海报源已开启 · ${state.posterSources.size} 个地址"
                 })
             }
         }
@@ -1842,9 +1940,9 @@ fun SourcesScreen(
                     item { AiSettingsCard(state.ai, state.aiTest, onSaveAi, onTestAi, listState) }
                     item {
                         PosterSourceCard(
-                            state.posterLookup, state.posterSources,
-                            onSetEnabled = onSetPosterLookup, onAdd = onAddPosterSource,
-                            onRemove = onRemovePosterSource, onSetSourceEnabled = onSetPosterSourceEnabled,
+                            enabled = state.posterLookup,
+                            addressCount = state.posterSources.size,
+                            onSetEnabled = onSetPosterLookup,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -2020,97 +2118,40 @@ private fun MiuiFocusDebugCard() {
 }
 
 /**
- * 统一海报源卡片：开关 + 地址列表（可停用、删除、再加一个）。
+ * 统一海报源卡片：只有一个开关。
  *
- * 剧集海报统一向这些 MacCMS 类接口按剧名查（列表页稳定返回 `vod_pic`），
- * 认不出才退回原站图，两头都没有画占位图。关掉开关就是原来的行为：只用原站图。
+ * 地址清单不由用户维护：它跟订阅源一起从云端清单同步（`source_catalog.json` 的 `posterSources` 段，
+ * 见 [SourceCatalogSyncManager]），界面不列站点、也不给输入框——用户能决定的只有「要不要用云端海报」。
+ * 关掉就完全退回原站图，已缓存的海报照用。
  */
 @Composable
 private fun PosterSourceCard(
     enabled: Boolean,
-    sources: List<PosterMetadataSource>,
+    addressCount: Int,
     onSetEnabled: (Boolean) -> Unit,
-    onAdd: (String) -> Boolean,
-    onRemove: (String) -> Unit,
-    onSetSourceEnabled: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = MaterialTheme.colorScheme
-    var draft by remember { mutableStateOf("") }
-    var notice by remember { mutableStateOf<String?>(null) }
     SettingsCard(modifier = modifier) {
-            SettingsCardHeader(Icons.Default.Image, "统一海报源",
-                subtitle = "海报按剧名从这里查，查不到再用原站图；匹配上的结果会长期缓存",
-                trailing = { Switch(checked = enabled, onCheckedChange = onSetEnabled,
-                    modifier = Modifier.height(28.dp)) })
-            if (enabled) {
-                Surface(color = palette.surfaceVariant.copy(alpha = .45f),
-                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
-                        if (sources.isEmpty()) {
-                            Text("没有可用的地址，海报只用原站图",
-                                fontSize = 12.sp, color = palette.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 10.dp))
-                        }
-                        sources.forEachIndexed { index, source ->
-                            if (index > 0) HorizontalDivider(color = palette.outlineVariant)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(source.name, fontSize = 13.sp, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            if (source.enabled) Icons.Default.CheckCircle
-                                            else Icons.Default.RemoveCircleOutline,
-                                            null, tint = palette.onSurfaceVariant, modifier = Modifier.size(13.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(if (source.enabled) "已启用" else "已停用",
-                                            fontSize = 11.sp, color = palette.onSurfaceVariant)
-                                    }
-                                }
-                                Switch(checked = source.enabled,
-                                    onCheckedChange = { onSetSourceEnabled(source.id, it) },
-                                    modifier = Modifier.height(24.dp))
-                                // 删除钮给到 40dp 触控区，并用 error 色区分危险动作（不只靠图标形状）。
-                                IconButton(onClick = { onRemove(source.id) }, modifier = Modifier.size(40.dp)) {
-                                    Icon(Icons.Default.DeleteOutline, "删除海报源 ${source.name}",
-                                        tint = palette.error, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = draft,
-                                onValueChange = { draft = it; notice = null },
-                                singleLine = true,
-                                label = { Text("再加一个地址") },
-                                placeholder = { Text("https://…") },
-                                shape = CircleShape,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = {
-                                if (draft.isBlank()) {
-                                    notice = "先填地址"
-                                } else if (!onAdd(draft.trim())) {
-                                    notice = "这个地址不能用，要以 http:// 或 https:// 开头"
-                                } else {
-                                    draft = ""; notice = null
-                                }
-                            }) { Text("添加") }
-                        }
-                    }
-                }
-                notice?.let {
-                    Row(verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Default.ErrorOutline, null, tint = palette.error, modifier = Modifier.size(14.dp))
-                        Text(it, fontSize = 11.sp, color = palette.error)
-                    }
-                }
-            }
+        SettingsCardHeader(Icons.Default.Image, "统一海报源",
+            subtitle = "海报按剧名向云端清单里的地址查，查不到再用原站图；匹配上的结果会长期缓存",
+            trailing = { Switch(checked = enabled, onCheckedChange = onSetEnabled,
+                modifier = Modifier.height(28.dp)) })
+        // 状态行：不列站点名，只说清「谁在管、现在几个」，出问题时够定位。
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(top = 2.dp)) {
+            Icon(Icons.Default.CloudDone, null,
+                tint = palette.onSurfaceVariant, modifier = Modifier.size(15.dp))
+            Text(
+                when {
+                    !enabled -> "已关闭 · 只用原站图"
+                    addressCount == 0 -> "待同步 · 同步订阅源清单时一起取"
+                    else -> "云端清单里的 $addressCount 个地址 · 随订阅源一起同步"
+                },
+                fontSize = 11.sp, lineHeight = 16.sp, color = palette.onSurfaceVariant
+            )
+        }
     }
 }
 

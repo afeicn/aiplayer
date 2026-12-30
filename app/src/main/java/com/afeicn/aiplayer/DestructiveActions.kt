@@ -155,6 +155,14 @@ object DestructiveCopy {
 
     fun deletedSourcesToast(n: Int): String = "已删除 $n 个订阅源"
 
+    /** 首页「最近浏览」清除的确认文案：说清只清浏览记录，不碰下载和续播进度。 */
+    fun clearRecentTitle(): String = "清除最近浏览记录？"
+
+    fun clearRecentBody(n: Int): String =
+        "将清除首页「最近浏览」里的 $n 条记录。已下载的视频和每集的续播进度不受影响。"
+
+    fun clearedRecentToast(n: Int): String = "已清除 $n 条最近浏览记录"
+
     fun singleDeleteUndoMessage(): String = "已删除，5 秒内可撤销"
 
     /** 搜索历史单条删除的撤销条文案（带上关键词，用户能看出删的是哪条）。 */

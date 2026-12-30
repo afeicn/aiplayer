@@ -13,46 +13,56 @@ import org.json.JSONObject
  *
  * 缓存里的 hit 只记源 id，读回时按当前源列表重建（源的请求头/规则以注册表为准），
  * 源被删掉后对应的 hit 自动丢弃。
+ *
+ * 每次落盘都记下种子池指纹（[RecommendationSeeds.fingerprint]）：换池子后 TTL 还没到，
+ * 旧卡片也已经不是当前这批种子搜出来的了，读盘与拉空冷却都按指纹判定，直接作废重取。
  */
 class RecommendationStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("discover_recommendations", Context.MODE_PRIVATE)
 
-    /** TTL 内的缓存；没有、过期或一条都还原不出来时返回 null。 */
-    fun cached(now: Long, resolve: (String) -> OnlineVideoSource?): List<AggregatedVod>? {
+    /** TTL 内、且确实是 [seedStamp] 这批种子取来的缓存；没有、过期、种子换了或一条都还原不出来时返回 null。 */
+    fun cached(now: Long, seedStamp: String, resolve: (String) -> OnlineVideoSource?): List<AggregatedVod>? {
         val raw = prefs.getString(KEY_CARDS, null) ?: return null
         val savedAt = prefs.getLong(KEY_SAVED_AT, 0L)
         if (!RecommendationRules.cacheFresh(savedAt, now)) return null
+        if (!RecommendationRules.cacheMatchesSeeds(prefs.getString(KEY_SEED_STAMP, null), seedStamp)) return null
         return RecommendationCodec.decode(raw, resolve).takeIf { it.isNotEmpty() }
     }
 
-    /** 一次成功的预取：落卡片与时间戳。 */
-    fun save(cards: List<AggregatedVod>, now: Long) {
+    /** 一次成功的预取：落卡片、时间戳与种子指纹。 */
+    fun save(cards: List<AggregatedVod>, now: Long, seedStamp: String) {
         prefs.edit()
             .putString(KEY_CARDS, RecommendationCodec.encode(cards))
             .putLong(KEY_SAVED_AT, now)
+            .putString(KEY_SEED_STAMP, seedStamp)
             .putLong(KEY_LAST_ATTEMPT_AT, now)
             .putInt(KEY_LAST_ATTEMPT_COUNT, cards.size)
             .apply()
     }
 
-    /** 一次拉空的预取：只记时间，冷却期内不再每次进发现页都重试。 */
-    fun markEmptyAttempt(now: Long) {
+    /** 一次拉空的预取：记时间与种子指纹，同批种子的冷却期内不再每次进发现页都重试。 */
+    fun markEmptyAttempt(now: Long, seedStamp: String) {
         prefs.edit()
             .putLong(KEY_LAST_ATTEMPT_AT, now)
             .putInt(KEY_LAST_ATTEMPT_COUNT, 0)
+            .putString(KEY_SEED_STAMP, seedStamp)
             .apply()
     }
 
-    fun inEmptyCooldown(now: Long): Boolean = RecommendationRules.inEmptyCooldown(
-        lastAttemptAt = prefs.getLong(KEY_LAST_ATTEMPT_AT, 0L),
-        lastCount = prefs.getInt(KEY_LAST_ATTEMPT_COUNT, -1),
-        now = now
-    )
+    /** 种子换了就不算冷却：上个池子拉空，不代表这批词也搜不到。 */
+    fun inEmptyCooldown(now: Long, seedStamp: String): Boolean =
+        RecommendationRules.cacheMatchesSeeds(prefs.getString(KEY_SEED_STAMP, null), seedStamp) &&
+            RecommendationRules.inEmptyCooldown(
+                lastAttemptAt = prefs.getLong(KEY_LAST_ATTEMPT_AT, 0L),
+                lastCount = prefs.getInt(KEY_LAST_ATTEMPT_COUNT, -1),
+                now = now
+            )
 
     private companion object {
         const val KEY_CARDS = "cards"
         const val KEY_SAVED_AT = "saved_at"
+        const val KEY_SEED_STAMP = "seed_stamp"
         const val KEY_LAST_ATTEMPT_AT = "last_attempt_at"
         const val KEY_LAST_ATTEMPT_COUNT = "last_attempt_count"
     }
@@ -129,6 +139,7 @@ object RecommendationCodec {
         put("vodYear", item.vodYear)
         put("vodArea", item.vodArea)
         put("vodRemarks", item.vodRemarks)
+        put("typeName", item.typeName)
         put("blurb", item.blurb)
         val groups = JSONArray()
         item.playGroups.forEach { group ->
@@ -162,6 +173,7 @@ object RecommendationCodec {
             vodYear = obj.optString("vodYear"),
             vodArea = obj.optString("vodArea"),
             vodRemarks = obj.optString("vodRemarks"),
+            typeName = obj.optString("typeName"),
             blurb = obj.optString("blurb"),
             playGroups = groups
         )

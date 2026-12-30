@@ -123,7 +123,8 @@ class PosterMetadataLookupTest {
 
         val allDisabled = FakeFetcher(hitBody)
         val other = Harness(allDisabled)
-        other.sources.sources().forEach { other.sources.setSourceEnabled(it.id, false) }
+        // 地址停用由清单标（云端临时下线某个地址），本机界面没有这个开关
+        other.sources.replaceCatalogSources(other.sources.sources().map { it.copy(enabled = false) })
         assertEquals("", other.repository.poster("庆余年", "2019"))
         assertEquals(0, allDisabled.calls)
     }
@@ -198,21 +199,26 @@ class PosterMetadataLookupTest {
     }
 
     @Test
-    fun 元数据源列表能加能删能停用() {
+    fun 海报源清单由云端覆盖式写入() {
         val store = PosterSourceStore(FakePrefs())
+        // 从来没同步过：给一个打包默认地址
         assertEquals(1, store.sources().size)
-        assertTrue(store.add("https://other.example/api.php/provide/vod/?ac=detail&wd=x"))
+
+        val cloud = listOf(
+            PosterMetadataSource(id = "poster-a", name = "A站", base = "https://a.example"),
+            PosterMetadataSource(id = "poster-b", name = "B站", base = "http://b.example", enabled = false)
+        )
+        assertEquals(2, store.replaceCatalogSources(cloud))
         assertEquals(2, store.sources().size)
-        // 同一个站规范化后重复不加
-        assertEquals(false, store.add("https://other.example"))
-        val id = store.sources().last().id
-        store.setSourceEnabled(id, false)
-        assertEquals(1, store.enabledSources().size)
-        store.remove(id)
-        assertEquals(1, store.sources().size)
-        // 用户删空之后不再自动种回默认地址
-        store.sources().forEach { store.remove(it.id) }
-        assertEquals(emptyList<PosterMetadataSource>(), store.sources())
-        assertNotNull(PosterSourceRules.defaultSources())
+        // 清单里标了 enabled:false 的地址不参与查询（云端临时下线，条目还在）
+        assertEquals(listOf("poster-a"), store.enabledSources().map { it.id })
+
+        // 覆盖式写入：下一份清单直接替换，不做增量合并
+        assertEquals(1, store.replaceCatalogSources(listOf(cloud[0])))
+        assertEquals(listOf("poster-a"), store.sources().map { it.id })
+
+        // 空清单不写：远端没带 posterSources 段时保留上一次同步的结果
+        assertEquals(1, store.replaceCatalogSources(emptyList()))
+        assertEquals(listOf("poster-a"), store.sources().map { it.id })
     }
 }

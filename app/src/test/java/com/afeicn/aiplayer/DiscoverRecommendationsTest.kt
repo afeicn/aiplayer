@@ -28,13 +28,39 @@ class DiscoverRecommendationsTest {
         assertEquals(HotSearchCatalog.DISPLAY_COUNT, display.size)
         assertTrue(display.all { it.isNotBlank() })
         assertEquals(display.size, display.distinct().size)
-        // 预取条数不能超过展示条数，否则首屏会为看不见的关键词去压源。
-        assertTrue(HotSearchCatalog.PREFETCH_COUNT <= display.size)
-        // 预取从榜单里随机抽：条数固定、不重复、都在榜单内。
-        val prefetch = HotSearchCatalog.prefetch(Random(7))
-        assertEquals(HotSearchCatalog.PREFETCH_COUNT, prefetch.size)
-        assertEquals(prefetch.size, prefetch.distinct().size)
-        assertTrue(prefetch.all { it in display })
+    }
+
+    @Test
+    fun recommendationSeedsAreCuratedAndNeverReuseHotSearchWords() {
+        val pool = RecommendationSeeds.pool
+
+        assertTrue(pool.all { it.isNotBlank() })
+        assertEquals(pool.size, pool.distinct().size)
+        // 推荐流与热搜用同一批词时，「为你推荐」只是把热搜那 6 条重渲染一遍——这条约束钉死两者脱钩。
+        assertTrue(pool.intersect(HotSearchCatalog.keywords.toSet()).isEmpty())
+
+        // 预取从池子里随机抽：条数固定、不重复、都在池子内。
+        val picked = RecommendationSeeds.prefetch(Random(7))
+        assertEquals(RecommendationSeeds.PICK_COUNT, picked.size)
+        assertEquals(picked.size, picked.distinct().size)
+        assertTrue(picked.all { it in pool })
+    }
+
+    @Test
+    fun seedFingerprintCoversWholePool() {
+        val stamp = RecommendationSeeds.fingerprint()
+
+        // 指纹要含每一条种子：改池子里任何一个字，旧缓存就该判失配作废，不能继续端旧卡片。
+        RecommendationSeeds.pool.forEach { assertTrue(stamp.contains(it)) }
+        assertEquals(RecommendationSeeds.fingerprint(), stamp)
+    }
+
+    @Test
+    fun cacheOnlyReusedForSameSeedPool() {
+        assertTrue(RecommendationRules.cacheMatchesSeeds("a|b", "a|b"))
+        assertFalse(RecommendationRules.cacheMatchesSeeds("a|b", "a|c"))
+        // 老版本落盘时没记指纹：一律作废。
+        assertFalse(RecommendationRules.cacheMatchesSeeds(null, "a|b"))
     }
 
     @Test
@@ -74,6 +100,43 @@ class DiscoverRecommendationsTest {
         val merged = RecommendationRules.merge(listOf(listOf(few, oldMany, newMany)))
 
         assertEquals(listOf("多源新", "多源旧", "少源"), merged.map { it.name })
+    }
+
+    @Test
+    fun mergeCapsCardsFromASingleSeed() {
+        // 搜「仙逆」这类词，源站会把正片和多部剧场版一起吐回来：一个种子的变体不能占满整屏推荐。
+        val oneSeed = listOf(
+            card("仙逆", pic = "https://p/1.jpg", year = "2023", sourceIds = arrayOf("s1", "s2")),
+            card("仙逆剧场版 神临之战", pic = "https://p/2.jpg", year = "2025", sourceIds = arrayOf("s1")),
+            card("仙逆剧场版 弑仙之战", pic = "https://p/3.jpg", year = "2026", sourceIds = arrayOf("s1")),
+            card("仙逆番外", pic = "https://p/4.jpg", year = "2024", sourceIds = arrayOf("s1")),
+            card("仙逆 第二季", pic = "https://p/5.jpg", year = "2022", sourceIds = arrayOf("s1"))
+        )
+        val otherSeed = listOf(card("小城良方", pic = "https://p/6.jpg", year = "2026", sourceIds = arrayOf("s1")))
+
+        val merged = RecommendationRules.merge(listOf(oneSeed, otherSeed), limit = 8)
+
+        assertEquals(
+            listOf("仙逆", "仙逆剧场版 弑仙之战", "小城良方", "仙逆剧场版 神临之战"),
+            merged.map { it.name }
+        )
+        assertEquals(RecommendationRules.MAX_PER_SEED, merged.count { it.name.startsWith("仙逆") })
+    }
+
+    @Test
+    fun mergeDropsAnnotatedDuplicateButKeepsSeasonsApart() {
+        val sameShow = listOf(
+            card("此刻的生活", pic = "https://p/1.jpg", year = "2026", sourceIds = arrayOf("s1", "s2")),
+            card("此刻的生活[全集]", pic = "https://p/2.jpg", year = "2026", sourceIds = arrayOf("s1"))
+        )
+        assertEquals(listOf("此刻的生活"), RecommendationRules.merge(listOf(sameShow)).map { it.name })
+
+        // 括号里是季名时不剥：两部剧不能合成一张卡。
+        val seasons = listOf(
+            card("庆余年[第一季]", pic = "https://p/3.jpg", year = "2019", sourceIds = arrayOf("s1")),
+            card("庆余年[第二季]", pic = "https://p/4.jpg", year = "2024", sourceIds = arrayOf("s1"))
+        )
+        assertEquals(2, RecommendationRules.merge(listOf(seasons)).size)
     }
 
     @Test

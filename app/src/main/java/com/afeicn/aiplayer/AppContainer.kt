@@ -17,8 +17,10 @@ object AppContainer {
         private set
 
     val sourceStore: OnlineSourceStore by lazy { OnlineSourceStore(appContext) }
+    /** 云端下发的内容筛选词表增删（prefs 落盘，冷启动直接复用，不等网络）。 */
+    val contentFilterStore: ContentFilterStore by lazy { ContentFilterStore(appContext) }
     val sourceCatalogSync: SourceCatalogSyncManager by lazy {
-        SourceCatalogSyncManager(appContext, sourceStore)
+        SourceCatalogSyncManager(appContext, sourceStore, posterSources, contentFilterStore)
     }
     val searchHistory: SearchHistoryStore by lazy { SearchHistoryStore(appContext) }
     val searchEngine: OnlineSearchEngine by lazy { OnlineSearchEngine(sourceStore) }
@@ -29,6 +31,12 @@ object AppContainer {
     val aiSettings: AiSettingsStore by lazy { AiSettingsStore(appContext) }
     /** 源健康状况（域名 → 封锁 / Cloudflare 挑战失败冷却），搜索时据此跳过。 */
     val sourceStatusStore: SourceStatusStore by lazy { SourceStatusStore(appContext) }
+    /** 每个源的「返回 / 拦截」累计计数：内容红线的判定依据（见 [SourceContentPolicy]）。 */
+    val sourceContentStore: SourceContentStore by lazy { SourceContentStore(appContext) }
+    /** 搜索后按源统计拦截量，超红线的源自动停用。 */
+    val sourceContentGuard: SourceContentGuard by lazy {
+        SourceContentGuard(sourceContentStore, sourceStore)
+    }
     /** 海报元数据源（地址列表 + 总开关 + 落库缓存）：搜索结果的海报统一向它要。 */
     val posterSources: PosterSourceStore by lazy { PosterSourceStore(appContext) }
     val posterMetadata: PosterMetadataRepository by lazy {
@@ -43,6 +51,8 @@ object AppContainer {
         appContext = context.applicationContext
         // 初始化下载核心（SimpleCache + DownloadManager），杀进程后任务自动恢复。
         OfflineDownloadManager.ensureInitialized(appContext)
+        // 上一次同步存下来的词表增删先生效，本次搜索就带上；再按日程去拉新清单。
+        runCatching { ContentFilter.configure(contentFilterStore.load()) }
         sourceCatalogSync.syncIfDue(startupScope)
     }
 
@@ -158,6 +168,14 @@ class PlaybackProgressStore(context: Context) {
 
     fun recentPlays(): List<RecentPlay> =
         RecentPlayLog.decode(prefs.getString("recent", "").orEmpty())
+
+    /**
+     * 清空「最近浏览」。只清 recent 这一条记录列表：
+     * 集号进度（ep:*）、每集断点（pos:*）、last_series 都不动，删掉浏览记录不会丢续播位置。
+     */
+    fun clearRecentPlays() {
+        prefs.edit().remove("recent").apply()
+    }
 
     /** 最近浏览海报自愈：给同名且封面为空的记录补封面（详情页/搜索结果抓到海报时顺带调用）。 */
     fun patchRecentCover(title: String, cover: String) {

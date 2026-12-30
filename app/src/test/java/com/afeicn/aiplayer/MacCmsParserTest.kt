@@ -34,6 +34,21 @@ class MacCmsParserTest {
     }
 
     @Test
+    fun 元数据里的HTML残渣被清掉() {
+        // 源站常把 `&nbsp;` 直接写进 vod_area / vod_remarks，不清掉卡片上就原样显示「2026 · &nbsp;」。
+        val item = """
+            {"vod_id":1,"vod_name":"小城良方","vod_year":"2026&nbsp;","vod_area":"&nbsp;",
+             "vod_remarks":"&nbsp;更新至12集","vod_play_from":"正片","vod_play_url":"正片${'$'}https://x/a.m3u8"}
+        """.trimIndent()
+
+        val vod = MacCmsParser.parseSearchResponse(macCmsResponse(item))[0]
+
+        assertEquals("2026", vod.vodYear)
+        assertEquals("", vod.vodArea)
+        assertEquals("更新至12集", vod.vodRemarks)
+    }
+
+    @Test
     fun 简介优先取blurb缺省回退content() {
         val withBlurb = """
             {"vod_id":1,"vod_name":"流浪地球2","vod_blurb":"太阳即将毁灭，人类启动流浪地球计划。",

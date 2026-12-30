@@ -433,17 +433,19 @@ fun VodRow(
     val palette = MaterialTheme.colorScheme
     val density = androidx.compose.ui.platform.LocalDensity.current
     val posterWidth = 84.dp
-    val posterMinHeight = 120.dp
-    // 海报顶到卡片左沿，高度就得跟卡片一样，否则上下又各露出一条卡片底色。
-    // 测的是文字列而不是整行：文字列的高度只由内容决定，和海报高度互不牵引；
-    // 测整行就成了回环（海报越高→行越高→海报越高），实测会抖。
-    var cardHeight by remember { mutableStateOf(posterMinHeight) }
     val episodes = SearchCardFacts.episodeLabel(vod)
     // remarks 已经拿去显示集数就不再重复一遍；「HD」「完结」这类不带集数的 remarks 照旧进元信息
     val remarkAsMeta = vod.remarks.takeIf {
         it.isNotBlank() && SearchCardFacts.remarkEpisodeLabel(vod).isBlank()
     }.orEmpty()
     val meta = listOf(vod.year, vod.area, remarkAsMeta).filter { it.isNotBlank() }.joinToString(" · ")
+    // 只有标题和来源圆点的卡（Pad 上尤其明显）被 120dp 撑开会空出一片；
+    // 内容少的卡收到 96dp，海报比例也还站得住（84dp 宽 × 96dp 高）。
+    val posterMinHeight = if (episodes.isBlank() && meta.isBlank()) 96.dp else 120.dp
+    // 海报顶到卡片左沿，高度就得跟卡片一样，否则上下又各露出一条卡片底色。
+    // 测的是文字列而不是整行：文字列的高度只由内容决定，和海报高度互不牵引；
+    // 测整行就成了回环（海报越高→行越高→海报越高），实测会抖。
+    var cardHeight by remember { mutableStateOf(posterMinHeight) }
     val sources = vod.hits.distinctBy { it.source.id }
     val dotColors = sourceDotColors(sources)
     // 海报贴卡片最左边（左边不留一条底色），左上左下跟着卡片半径切、右上右下另给一档。
@@ -453,6 +455,8 @@ fun VodRow(
     // 图会按自身比例缩放，贴不到卡片上下沿（都在模拟器上实测过）。
     Row(
         Modifier.fillMaxWidth().clip(cardShape).background(palette.surface)
+            // 卡片只靠白底和浅紫页面区分，边界发虚；补一条细描边，卡片轮廓才立得住
+            .border(BorderStroke(1.dp, palette.outlineVariant), cardShape)
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -467,7 +471,8 @@ fun VodRow(
                     cardHeight = posterMinHeight.coerceAtLeast(with(density) { size.height.toDp() })
                 }
                 .padding(start = 14.dp, end = 10.dp).padding(vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            // 内容少的卡（没有集数、没有年份）文字贴顶会空出一片，居中后卡片不再显得半空
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
         ) {
             // 长标题最多两行完整显示，不再截成一句半
             Text(vod.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,

@@ -37,6 +37,9 @@ private class SharedPreferencesStringPrefs(context: Context, name: String) : Str
 /**
  * 元数据源列表的存储（prefs `poster_sources`）。与播放订阅源分开：播放源要不要能搜、
  * 有没有过 Cloudflare，跟「能不能拿到这张海报」是两件事。
+ *
+ * 地址清单不由用户维护：它跟订阅源一起从云端 `source_catalog.json` 的 `posterSources` 段同步过来
+ * （见 [SourceCatalogSyncManager.syncNow]），本机只留一个总开关。
  */
 class PosterSourceStore(private val prefs: StringPreferences) {
 
@@ -47,7 +50,7 @@ class PosterSourceStore(private val prefs: StringPreferences) {
 
     fun setEnabled(value: Boolean) = prefs.setFlag(KEY_ENABLED, value)
 
-    /** 只有「从来没存过」才种默认地址；用户自己删空的列表保持为空。 */
+    /** 从来没同步过（首次启动还没跑完清单同步）时给一个默认地址，同步过一次就以云端清单为准。 */
     fun sources(): List<PosterMetadataSource> {
         val raw = prefs.get(KEY_SOURCES) ?: return PosterSourceRules.defaultSources()
         val list = runCatching { JSONArray(raw) }.getOrNull() ?: return PosterSourceRules.defaultSources()
@@ -79,24 +82,15 @@ class PosterSourceStore(private val prefs: StringPreferences) {
     }
 
     /**
-     * 加一个地址；同一个站只留一条（按域名去重：填过域名再粘接口地址、或反过来，都不该变成两次请求）。
-     * 返回是否真的加了。
+     * 云端清单覆盖式写入：海报源不再由用户手工增删，跟着订阅源清单一起同步。
+     *
+     * 传空列表一律不写——远端清单没带 `posterSources` 段（或解析失败）时，
+     * 保留上一次同步到的地址，别把海报功能清空。返回写入后的条数。
      */
-    fun add(rawBase: String): Boolean {
-        val base = PosterSourceRules.normalizeBase(rawBase)
-        if (base.isEmpty()) return false
-        val current = sources()
-        if (current.any { PosterSourceRules.displayName(it.base) == PosterSourceRules.displayName(base) }) return false
-        save(current + PosterMetadataSource(id = base, name = PosterSourceRules.displayName(base), base = base))
-        return true
-    }
-
-    fun remove(id: String) {
-        save(sources().filterNot { it.id == id })
-    }
-
-    fun setSourceEnabled(id: String, value: Boolean) {
-        save(sources().map { if (it.id == id) it.copy(enabled = value) else it })
+    fun replaceCatalogSources(list: List<PosterMetadataSource>): Int {
+        if (list.isEmpty()) return sources().size
+        save(list)
+        return list.size
     }
 
     private companion object {

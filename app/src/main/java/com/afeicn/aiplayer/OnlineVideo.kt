@@ -46,6 +46,8 @@ data class VodItem(
     val vodArea: String = "",
     val vodRemarks: String = "",
     val blurb: String = "",
+    /** 站点自己的分类名（`type_name`）。内容筛选靠它——成人分类名固定，比片名可靠。 */
+    val typeName: String = "",
     val playGroups: List<VodPlayGroup> = emptyList()
 ) {
     val allLines: List<VodPlayLine> get() = playGroups.flatMap { it.lines }
@@ -74,13 +76,13 @@ data class AggregatedVod(
     val detailUrls: List<String> get() = hits.map { it.detailUrl }.filter { it.isNotBlank() }.distinct()
 }
 
-/** HTML 搜索结果条目 → VodItem（详情页命中没有可播线路，playGroups 留空）。 */
+/** HTML 搜索结果条目 → VodItem（详情页命中没有可播线路，playGroups 留空；元数据同样过一次清洗）。 */
 fun SearchResultItem.toVodItem(): VodItem = VodItem(
     vodName = MediaTitle.clean(title),
     vodPic = pic,
-    vodYear = year,
-    vodArea = area,
-    vodRemarks = remarks,
+    vodYear = MediaTitle.clean(year),
+    vodArea = MediaTitle.clean(area),
+    vodRemarks = MediaTitle.clean(remarks),
     playGroups = emptyList()
 )
 
@@ -157,13 +159,18 @@ object MacCmsParser {
         }
     }
 
-    /** 解析单条 list 元素，缺字段给默认值（片名统一做一次 HTML 残渣清洗）。 */
+    /**
+     * 解析单条 list 元素，缺字段给默认值。
+     * 片名与年份/地区/备注都过一次 [MediaTitle.clean]：源站常把 `&nbsp;`、`<span>` 这类残渣
+     * 直接写进 vod_area / vod_remarks，卡片上就会原样显示「2026 · &nbsp;」。
+     */
     fun parseVodItem(obj: JSONObject): VodItem = VodItem(
         vodName = MediaTitle.clean(obj.optString("vod_name", "")),
         vodPic = obj.optString("vod_pic", "").trim(),
-        vodYear = obj.optString("vod_year", "").trim(),
-        vodArea = obj.optString("vod_area", "").trim(),
-        vodRemarks = obj.optString("vod_remarks", "").trim(),
+        vodYear = MediaTitle.clean(obj.optString("vod_year", "")),
+        vodArea = MediaTitle.clean(obj.optString("vod_area", "")),
+        vodRemarks = MediaTitle.clean(obj.optString("vod_remarks", "")),
+        typeName = MediaTitle.clean(obj.optString("type_name", obj.optString("type_name1", ""))),
         // 简介优先取短简介 vod_blurb，没有再取全文 vod_content；
         // 字段常是「◎译名◎年代…」参数块，交给解析器挖剧情、剔资料块。
         blurb = VodBlurbParser.fromApiField(
@@ -210,8 +217,13 @@ object MacCmsParser {
 
 object VodAggregator {
 
-    /** 把多源返回的影片按「同名」合并成一张卡，按来源数降序、片名升序。 */
+    /**
+     * 把多源返回的影片按「同名」合并成一张卡，按来源数降序、片名升序。
+     * 不适宜内容在这里统一挡掉（[ContentFilter]）：搜索、推荐、详情页换源都走这一层，
+     * 漏一条路径就等于没拦。
+     */
     fun aggregate(hits: List<SourceHit>): List<AggregatedVod> = hits
+        .filterNot { ContentFilter.blocked(it) }
         .groupBy { it.item.vodName.trim().lowercase() }
         .map { (_, group) ->
             val first = group.first().item

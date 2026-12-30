@@ -584,3 +584,131 @@
 - 踩坑：第一次补预览参数用了无差别替换 `onSources = {}`，误伤 HomeScreen 调用点（那里已经有 downloadCount），编译报「Argument already passed for this parameter」。改成先撤销再从 `DiscoverScreen(` 起向后找第一个 `onSources = {}` 才补上。
 - 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 退出码 0。`adb install -r` Success。真机：/tmp/t0038-1-discover.png 发现页右上角出现下载管理图标；点它 /tmp/t0038-3-downloads.png 进入「下载管理」（下载中 0 / 已完成 24 / 失败 0）。
 - 未验证：提交下载后角标数字的增长路径没走通——设备上 5 个源全部「网络异常（连续失败 10~15 次）暂时跳过」，搜「庆余年」返回 0 条（/tmp/t0038-2-results.png），没有结果卡可点来源圆点。要补这条得先让设备拿到新源（远端清单仍是 5 条，未推送）。
+
+### T-0039 · 清单解析放开 http，并给清单地址加时间戳绕开 CDN 缓存
+
+- 提出：2026-12-30
+- 环节：实现 / 验证
+- 负责：实现 + 真机
+- 状态：doing
+- 依据：界面显示「14 个已核验来源」而清单有 17 条；用户随后反馈「远端清单，还是同步了5个」。
+- 两个独立原因：
+  1. `SourceCatalogSync.kt` 解析只收 `https://` 开头的 base，三条 http 站点被整条丢掉（17→14）。
+  2. 推送后手机同步仍拿到 5 条：`raw.githubusercontent.com` 的 edge 缓存 `max-age=300`，手机走移动网络出口命中旧副本；同一时刻本机 curl 已是 17 条（`cache-control: max-age=300`、`x-cache: HIT`）。
+- 改动：解析里 base 改为 http/https 都收；`parse` 挪进 companion 标 internal（单测不用造 Context）；新增 `catalogUrl(timestamp)` 给清单地址加 `?ts=` 时间戳绕开 edge 缓存。
+- 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 退出码 0；新增 `SourceCatalogSyncTest` 5 条（http/https 都收、非 http 丢掉、partial 丢掉、末尾斜杠去掉、URL 带时间戳）。真机：放开协议后 /tmp/t0039-1-catalog17.png 显示「17 个已核验来源」（此前 14）；加时间戳后点同步 /tmp/t0040-1-sync.png 显示「远端清单已同步 17 个成功源：新增 12，更新 0」，「我的订阅源 共 18 个站点」；搜「庆余年」/tmp/t0040-3-search2.png 出片，来源显示「影夕影视」「蓝豆资源」（都是新入册的源）。
+- 未验证：新源的实际下载与播放（只确认搜索出片、详情页能拉到集数）；发现页提交下载后的角标数字（当时没有下载中任务，角标本就不显示）。
+
+### T-0040 · 竖屏剧全屏不转横屏
+
+- 提出：2026-12-30
+- 环节：规格 / 实现 / 验证
+- 负责：实现 + 真机
+- 状态：todo
+- 依据：用户原话「播放界面最大化，如果是竖屏的剧，不应该旋转」。
+- 现状：PlayerDisplayRules 把「全屏」等同于「横屏」——手动全屏请求 SENSOR_LANDSCAPE，系统转到横屏也自动进全屏。竖屏剧点最大化会被转成横屏，画面变成中间一条加两侧黑边。
+- 方案：全屏按片源画幅分流。`isPortraitVideo(w,h)`（h>w）为真时：手动全屏只铺满竖屏（PlayerStage 已经是 fillMaxSize，不用改布局），方向请求锁 PORTRAIT；播放页期间竖屏剧锁竖屏，物理转手机不再触发横屏全屏。横屏剧行为不变。videoWidth/videoHeight 已在 playback 状态里（ViewModels.kt:1431）。
+- 过关条件：gradle 退出码 0（PlayerDisplayRulesTest 补竖屏/横屏两条以上）；真机用竖屏短剧点最大化不旋转、画面铺满，横屏剧仍进横屏全屏。
+
+### T-0041 · 首页「最近浏览」加清除入口
+
+- 提出：2026-12-30
+- 环节：实现 / 验证
+- 负责：实现 + 真机
+- 状态：doing
+- 依据：用户原话「最近浏览要有清理功能，就在最近浏览四个字最右侧，增加一个x号，稍微弱一些，点击之后确认是否要清除最近浏览记录」。
+- 范围：PlaybackProgressStore.clearRecentPlays()（只清 `recent` 键，不动集号进度与播放断点）；HomeViewModel.clearRecent()；HomeSectionHeader 加 trailing 插槽，HomeScreen 在「最近浏览」标题右侧挂一个弱化 x（onSurfaceVariant + 32dp），仅在有记录时出现；MainActivity 用 SoftDialog 二次确认，文案进 DestructiveCopy；BackHandler 纳入该确认态。
+- 过关条件：gradle 退出码 0（DestructiveActionsTest 补文案一条）；真机点 x → 确认 → 最近浏览清空、已下载与续播进度不受影响。
+- 改动：AppContainer.kt 新增 `PlaybackProgressStore.clearRecentPlays()`（只 `remove("recent")`，不碰 `ep:*` 集号进度、`pos:*` 断点、`last_series`）；ViewModels.kt HomeViewModel 新增 `clearRecent()`（清完 publish 立刻刷新）；DestructiveActions.kt DestructiveCopy 加 `clearRecentTitle/clearRecentBody/clearedRecentToast`；Screens.kt HomeSectionHeader 加 trailing 插槽 + 新增 SectionClearButton（Close 图标、onSurfaceVariant 压 25% 透明度、18dp 图标 / 34dp 触控区），HomeScreen 加 `onClearRecent`（仅有记录时挂出）；MainActivity 加 pendingRecentClearConfirm + SoftDialog + BackHandler 纳入。
+- 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 退出码 0（DestructiveActionsTest 新增文案断言 1 条）。`adb install -r` Success。真机四步：/tmp/t0041-5-home4.png 有记录时标题右侧出现弱化 x → /tmp/t0041-6-dialog.png 点 x 弹「清除最近浏览记录？」正文带条数与「已下载的视频和每集的续播进度不受影响」，取消/清除两颗 → /tmp/t0041-7-cleared.png 点清除后「最近浏览」回到空态、snackbar「已清除 1 条最近浏览记录」，同屏「已下载 1 部 · 12.3 GB」「低智商 下载到第 24 集」不受影响 → 空态下 x 不再出现（/tmp/t0041-3-home2.png）。
+- 未验证：清除后重新点进详情页能否再记一条（顺带在 /tmp/t0041-5 那条就是新记的，算间接过）；系统返回键关掉确认弹窗未单独点验（已纳入 BackHandler 条件）。
+
+### T-0042 · 热门搜索换成当期榜单片名
+
+- 提出：2026-12-30
+- 环节：调研 / 实现 / 验证
+- 负责：调研 agent + 本机逐源验证 + 实现
+- 状态：done（2026-12-30）
+- 依据：用户原话「热门搜索里，你看看有没有一些官方榜单，我们就从榜单选一些近期热门」。
+- 调研（agent，产物在 orca chat-scratch 的 rankings/ 目录，未入库）：抓到猫眼全网热度榜（12-30 实时）、骨朵热度指数日榜（12-28）、腾讯视频热搜榜、爱奇艺风云榜、优酷/芒果首页角标；云合与微博只有新浪/官微转述的二手数据（已标注），豆瓣热搜榜本体抓不到、用 tophub 镜像的「实时热门电视」替代。
+- 本机复核：`python3 -I /tmp/srccheck/hot_check.py` 拿清单里 17 个源逐条搜候选片名。第一版计数口径错了（搜索页会把关键词回显在输入框、还常驻「猜你喜欢」链接，整页含片名就算命中），改成只认「详情链接的锚文本带片名」后，12 个候选全部 6/17 个源命中。
+- 选定 6 条（跨榜 5 个及以上 + 近 30 天开播 + 源上搜得到）：美顺与长生、紫色大丽花、心诉、新聊斋、云初令、明日乐园。替补：此刻的生活（同为 5 榜）、完美世界（腾讯动漫榜#1，想留动漫时用）。
+- 过关条件：gradle 退出码 0；真机发现页「热门搜索」显示新 6 条且点击能出结果。
+- 验证：2026-12-30 gradle 退出码 0；装机后 /tmp/t0042-2-hot.png 显示新 6 条；点击第 1 条补验在 Pad 上 /tmp/t0042-5-hotclick2.png（搜索框填入「美顺与长生」、跑出「1 部作品」，来源 独播库 / 酷播，并列出被跳过的源）。手机上当时只留了 /tmp/t0042-3-click.png（搜索历史里新增「美顺与长生」，说明点击确实发起搜索），结果页没单独截图。
+- 未验证：其余 5 条片名的点击结果。
+
+### T-0043 · 推荐流与热搜脱钩，缓存随种子池失效
+
+- 提出：2026-12-30
+- 环节：实现 / 验证
+- 负责：实现 + 真机
+- 状态：done（2026-12-30）
+- 依据：用户原话「为你推荐是不是也要修改一下」。
+- 诊断：① `loadRecommendations()` 的种子直接取 `HotSearchCatalog.prefetch()`，与「热门搜索」同一批 6 条词，推荐层等于把热搜再渲染一遍；② 换榜后 12 小时缓存不失效，真机 /tmp/t0042-3-click.png 里热搜已是新 6 条、「为你推荐」仍是旧关键词的凡人修仙传 / 庆余年。
+- 方案：新增 `RecommendationSeeds` 独立种子池（当期榜单第 7 名往后 + 动漫，与热搜 6 条不重叠），`loadRecommendations()` 改用它；`RecommendationStore` 落盘时记种子池指纹，读盘与空结果冷却都按指纹判定，换池子立刻作废旧缓存，不用等 TTL。
+- 种子池口径：与 T-0042 一致，先过榜单交叉，再过订阅源。12 条候选用 `python3 -I /tmp/srccheck/hot_check.py` 逐源跑过，全部 ≥6/17 个源命中（此刻的生活/隐瞒之事/广州风云/士兵荣耀/两京十五日/古乐风华录/大王别慌张2/风生水起/小城良方/兰香如故/完美世界/仙逆）。
+- 过关条件：gradle 退出码 0（DiscoverRecommendationsTest 补「种子池与热搜不重叠」「指纹失配即作废」）；真机发现页「为你推荐」不再出现热搜 6 条的片名，且换池子后当次就刷新（不等 12 小时）。
+- 改动：`DiscoverRecommendations.kt` 新增 `RecommendationSeeds`（12 条种子池 + `PICK_COUNT=3` + `fingerprint()`），`HotSearchCatalog` 删掉 `prefetch/PREFETCH_COUNT`；`RecommendationRules` 加 `cacheMatchesSeeds(savedStamp, seedStamp)`、`MAX_PER_SEED=3`，`merge()` 改成「排序 → 按 `MediaTitle.progressCore` 去 `[全集]` 这类括号注解重 → 按种子配额筛」；`RecommendationStore.kt` 新增 `seed_stamp` 键，`cached/save/markEmptyAttempt/inEmptyCooldown` 都带种子指纹（老版本没记指纹一律作废）；`ViewModels.kt` 的 `loadRecommendations()` 改用种子池并把指纹传进缓存。顺带修 `OnlineVideo.kt`：`vod_year/vod_area/vod_remarks` 也过一次 `MediaTitle.clean`（源站把 `&nbsp;` 写进 vod_area，卡片上原样显示「2026 · &nbsp;」），JSON 与 HTML 两条解析路径都补。
+- 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 三次退出码 0；`DiscoverRecommendationsTest` 13 → 18 tests / 0 failures，`MacCmsParserTest` 12 tests / 0 failures。真机（手机不在 adb 列表，改用公司 Pad 172.16.0.216:40859）：换池子后旧缓存当次作废（/tmp/t0043-3-discover-loading.png「正在挑选…」→ /tmp/t0043-4-reco.png 出大王别慌张2 / 仙逆剧场版，热搜 6 条零重叠，凡人修仙传 / 庆余年 消失）；单种子配额（/tmp/t0043-9-final1.png + /tmp/t0043-10-final2.png 完美世界系正好 3 张）；`run-as cat shared_prefs/discover_recommendations.xml` 里 `seed_stamp` 已落盘、7 张卡片；再进发现页直接读缓存不再「正在挑选…」。详见 verification-ledger 2026-12-30 条目。
+- 未验证：括号注解去重只有单测覆盖（这一轮真机没召回同名 `[全集]` 对）；`&nbsp;` 修复在真机上没有复现样本；手机（非 Pad）上的推荐流；同名不同作品被合并的既有问题（「完美世界」卡片显示 2018 · 日本，是把同名日本电影和国漫按精确同名合成了一张卡）——属 `VodAggregator` 的既有口径，未动，需要时单开一条。
+
+### T-0044 · 推荐流里的脏标题卡（分类标签 / 评分前缀）
+
+- 提出：2026-12-30
+- 环节：规格 / 实现 / 验证
+- 状态：todo
+- 依据：T-0043 手机侧落盘核对发现 8 张卡里两张是脏数据：「动漫」（4 个源都把它当片名返回）、「1 6.8 一闪一闪亮星星」（评分前缀没剥）。
+- 待决：① 片名是纯类型/分类标签（动漫、综艺、纪录片、电影…）时直接丢卡——`MediaTitle` 里已有 `GENRE_TAG`，需要暴露成判定函数；② 展示名要不要剥评分前缀（`MediaTitle.progressSeriesKey` 会剥，但那是续播比对键，直接拿来改展示名会牵动搜索页标题，得先定口径）。
+- 过关条件：单测覆盖两条；真机推荐流里不再出现「动漫」这类卡。
+
+### T-0045 · 海报源改成云端清单，设置页只留开关
+
+- 提出：2026-12-30
+- 环节：规格 / 实现 / 验证
+- 状态：doing
+- 依据：用户原话「不要让大家手工添加海报源了，直接也改成云端同步吧」「直接打开关闭就行，直接从咱们云端地址，不让大家有感知」。
+- 范围：`source_catalog.json` 加 `posterSources` 段（与订阅源同一个文件、同一次同步、同样带 ?ts= 绕缓存）；`SourceCatalogSyncManager` 解析并写入 `PosterSourceStore`；`PosterSourceStore` 去掉 add/remove/setSourceEnabled，改成 `replaceCatalogSources()` 覆盖式写入，只保留总开关；设置页海报卡删掉地址列表与输入框，只留开关与一行说明；`parseSummary` 里海报段改成「已开启/已关闭」。
+- 海报源取证：`python3 -I /tmp/srccheck/verify_poster.py` 拿 17 个订阅源逐个试 `api.php/provide/vod/?ac=detail&wd=剧名`，6 个返回带 `vod_pic` 的 JSON（dyttzy / lzi / ffzy / jyzy / hongniu / jingpinx）；`verify_poster2.py` 换第二个剧名复跑 5/6 有结果（jingpinx 没有这部剧，正常），并逐个 `curl` 海报直链确认 200 + image/webp|jpeg。
+- 过关条件：gradle 退出码 0（`SourceCatalogSyncTest` 补 parsePosterEntries 三条；`PosterMetadataLookupTest` 改成覆盖式写入的断言）；真机设置页海报卡只有开关、没有输入框和列表；点同步后海报源清单来自云端；搜索页海报仍能补上。
+- 未验证：无（做完补）。
+
+### T-0046 · 结果内容筛选（敏感词拦截不适宜内容）
+
+- 提出：2026-12-30
+- 环节：规格 / 实现 / 验证
+- 状态：done（2026-12-30，真机证据见验证条目）
+- 依据：用户原话「你看有些源里有不健康的内容，这个你能否加一层内容筛选。通过一些敏感词进行拦截」。
+- 触发样本：真机推荐流里出现「东南亚 / 中文剧情 / 中文字幕 / 为国争光 / 主播网红」这类分类标签卡（来源标 精品影视），点进去是空详情页。
+- 口径（已定）：① 三层判定——站点分类名（`type_name` + 线路名 + remarks）命中成人分类词即拦；片名命中明确成人词拦；整条标题等于导航标签（「东南亚」「中文字幕」）拦。② 词表先内置在 `ContentFilter`，暂不做云端覆盖。③ 拦掉的条目不进卡片，搜索页给一句「已过滤 N 条不适宜内容」。
+- 误伤边界（取证决定）：「伦理」「少妇」「成人」「主播」只进分类词表、不进片名词表——「愤怒的伦理学」（恐怖片）、「少妇恋情」「不良少妇」「成人礼」「主播女孩重度依赖」都是正片；「性爱」「脱衣」也从片名词表里去掉（「性爱自修室」是正剧）；「日本片」「网红」不进分类词表（正常分类名，会误杀整类）。导航标签只按整串相等判，「古灵精怪东南亚」「非常私人东南亚」不受影响。
+- 源级红线（用户追加要求「拦截的时候也看下是哪个源…触碰红线就把源下线」）：`SourceContentPolicy` 纯函数定阈值——累计样本 ≥6 且（拦截占比 ≥0.5 或绝对数 ≥10）即下线；`SourceContentStore`（prefs `source_content_v1`）按源累计 returned/blocked 并记下线原因；`SourceContentGuard.review(hits)` 超线就 `sourceStore.setEnabled(id, false)`。用户手动重新启用时清掉计数与标记（`setEnabled` 里 `clear(id)`），否则旧账会让他刚开又被关。
+- 改动：新增 `ContentFilter.kt`（词表 + `reason(item)` + `SourceContentPolicy` + `SourceContentStore` + `SourceContentGuard`）；`VodItem` 新增 `typeName`，`parseVodItem` 读 `type_name`/`type_name1`，`RecommendationCodec` 编解码带上；`VodAggregator.aggregate` 先 `filterNot { ContentFilter.blocked }`（搜索、推荐、最近浏览重搜都走这一层）；`AppContainer` 挂 `sourceContentStore/sourceContentGuard`；`ViewModels.kt` 三处搜索链路（主动搜索、推荐流预取、`searchRecentVod`）都调 `review()`，搜索页 note 追加「已过滤 N 条不适宜内容」「X 触碰内容红线，已自动下线」；推荐流读缓存后再过一遍筛选（旧版本存的缓存不能绕过）；`SourceRowUi.healthText` 增加「已停用 · 内容不适宜」。
+- 过关条件：gradle 退出码 0（`ContentFilterTest` 覆盖命中与误伤两类样本、`SourceContentPolicyTest` 覆盖阈值边界）；真机搜索与推荐流里不再出现样本里的条目，正常片名不被误杀，成人源在「我的订阅源」显示「已停用 · 内容不适宜」。
+- 词表评测（用户追问「有没有开源敏感词项目直接用」后实测，脚本与词表在 `/tmp/swcheck/`）：从清单 7 个源 × 5 个关键词抓 471 条真实返回，按站点 `type_name` 分 262 条成人分类 / 162 条正常分类。`fwwdn/sensitive-stop-words` 色情类（304 词）与 `SpaceGather/worldwide-sensitive-word-collection` zh-CN/pornography（290 词）单独用召回都只有 51%，漏的是同一类——片名不露骨（「东南亚嫩妹」「十三号天使EP8东南亚越妹情」），露骨信息在分类名里，而第三方审核词库没有「站点分类名」这一维。并进自建片名词表：召回 98%→99%，代价是新增误杀《美少妇韩燕的出轨自白》[AI短剧]（词表含「美少妇」）。结论：不引第三方词库，自建词表补 4 个分类名（有码/网曝/黑料/国产sm）后召回 100%、正常分类误杀 0（脚本报的 2 条是源把成人片标在「3D动漫/精品推荐」下，不是误杀）。`houbb/sensitive-word`（6 万词 DFA）位置不对：适合拦用户输入，不适合拦结果。
+- 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 多次退出码 0（`ContentFilterTest` 10 tests、`SourceContentPolicyTest` 4 tests）。装机手机 25019PNF3C + Pad 24018RPACC。真机（手机）：搜「东南亚」→ /tmp/t0049-5-phone-final.png「33 部作品 · 已过滤 7 条不适宜内容」，留下的全是正片（《非常私人东南亚》韩国综艺、《东南亚强人沉浮录》纪录片、《筷意东南亚》）；搜「新聊斋」→ /tmp/t0049-1-results-collapsed.png「已过滤 1 条不适宜内容」。源级红线：`run-as cat shared_prefs/source_content_v1.xml` 里 `catalog-jingpinx` returned 6 / blocked 4（67% ≥ 50%、样本 6 ≥ 6）→ `offline:true, offlineReason:"内容不适宜，已自动下线"`；订阅源列表 /tmp/t0049-7-offline-row.png 精品影视开关关闭、状态显示「已停用 · 内容不适宜」（同屏对照：手动关的「追影 TV」只显示「已停用」）。
+- 遗留（词表覆盖，不是策略问题）：`catalog-fhapi9` 返回 35 条只拦 6 条（17%，未触红线）——madouse.la / fhapi9.com 这类整库成人站，片名与分类名还有词表没收的写法；`catalog-jyzy`、`catalog-hongniu` 各 6/2（33%）符合预期（只在伦理片分类混成人片）。补词走 T-0048 的云端 `contentFilter` 段，不用发版。
+
+### T-0047 · 搜索失败/跳过源的提示默认折叠
+
+- 提出：2026-12-30
+- 环节：实现 / 验证
+- 状态：done（2026-12-30）
+- 依据：用户原话「搜索结果下面会有很多搜索失败的提示……可以隐藏折叠，点击上面结果可能不全 那里再展开」。
+- 诊断：结果页顶部连着排两坨文字——`Screens.kt` 的「N 个源本次搜索失败，结果可能不全」一行，加 `searchNote` 里把降级说明与 `skippedSourcesNote()` 用「；」拼成的整段（每个被跳过的源各一句：站方封锁 / 需要验证 / 连续失败 N 次）。17 个源里冷却一半时，这一坨能把结果卡顶出首屏。
+- 方案：`SearchUiState` 新增 `skippedSources: List<String>`（明细不再拼成长句），`skippedSourcesNote()` 改名 `skippedSourcesNotes()` 返回列表；失败计数与跳过明细合成一个可点击的 surfaceVariant 圆角块，默认一行「N 个源本次搜索失败 · M 个源被跳过，结果可能不全」+「展开」，点开逐条列明细（没有逐条原因时写「失败源没有逐条原因（超时或无响应）」）；降级说明、内容过滤与自动下线仍常显。展开状态放在 `DiscoverScreen` 层而不是列表项里，滚动来回不丢。
+- 过关条件：gradle 退出码 0；真机结果页默认只有一行提示，点击展开能看到逐条原因。
+- 顺带（用户说「搜索结果那里不好看」后一并改）：结果卡补 1dp `outlineVariant` 描边（原来只靠白底对浅紫页面，边界发虚）；文字列改 `spacedBy(4.dp, CenterVertically)`，内容少的卡不再上半空着；只有标题+圆点的卡（Pad 上明显）海报最小高度 120dp→96dp；「N 部作品」改成 primaryContainer 小胶囊，跟卡片上的「N 个源」同一语言。
+- 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 退出码 0；装机手机 + Pad。真机收起态 /tmp/t0049-1-results-collapsed.png（一行「1 个源失败 · 11 个源被跳过，结果可能不全」+ 右侧「展开 ⌄」，白卡细描边）；展开态 /tmp/t0049-2-results-expanded.png（分隔线下逐条 10 条原因，右上「收起 ⌃」）；Pad 横屏 /tmp/t0049-3-pad-results.png 与收紧卡片后 /tmp/t0049-4-pad-tight.png。
+- 未验证：折叠状态在切页返回后是否保持（状态挂在 `DiscoverScreen` 层，预期切 tab 会重置，未单独点验）。
+
+### T-0048 · 内容筛选词表进云端清单（contentFilter 段）
+
+- 提出：2026-12-30
+- 环节：实现 / 验证
+- 状态：doing
+- 依据：用户「按你的建议修改」——建议原文是把词表塞进 `source_catalog.json` 加 `contentFilter` 段，跟订阅源同一次同步下发。
+- 口径：云端下发的是**增删**而不是整表覆盖。整表覆盖时云端漏发一段，本机保护就跟着塌；增删语义下漏发最多是少拦几个词。`Remove` 这一维是给误杀留的远程出口——线上误杀一部正片，改清单就行，不用发版。内置词表打底，清单缺省段时沿用本机上一次结果（缺段多半是清单回滚，不是要撤保护）。
+- 改动：`ContentFilter` 三张表改 `defaultXxx` + `@Volatile` 生效快照，新增 `configure(rules)` / `resetToDefaults()` / `effectiveSizes()`；新增 `ContentFilterRules`（六个数组）与 `ContentFilterStore`（prefs `content_filter_v1`）；`SourceCatalogSyncManager` 构造器加 `contentFilterStore`，`syncNow()` 解析 `contentFilter` 段并落盘生效；`parseContentFilter()` 读六个数组；`AppContainer.init` 冷启动先 `configure(store.load())` 再按日程同步；`source_catalog.json` version 3→4，加 `contentFilter` 段（`categoryAdd` 先带上有码/网曝/黑料/国产sm，其余数组留空占位）。
+- 过关条件：gradle 退出码 0（`ContentFilterTest` 补云端加词/撤词/不影响误伤样本三条 + `@After` 还原进程级词表；`SourceCatalogSyncTest` 补解析六个数组、缺段返回空规则、assets 那段能解析三条）；真机同步一次后 `content_filter_v1.xml` 落盘、词表规模变化。
+- 验证：2026-12-30 `./gradlew testDebugUnitTest assembleDebug` 退出码 0（`ContentFilterTest` 10 tests、`SourceCatalogSyncTest` 13 tests）。APK 已装手机与 Pad。
+- 未验证：云端下发这条链路本身——GitHub 上的远端清单还没有 `contentFilter` 段（要 push 才生效，需用户批准），设备侧 `shared_prefs/content_filter_v1.xml` 尚未生成；当前真机上的拦截全部来自内置词表。

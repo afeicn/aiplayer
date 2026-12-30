@@ -44,6 +44,11 @@ data class SearchUiState(
     val aiAssisted: Boolean = false,
     /** 搜索降级说明：结果不是关键词直接搜出来的时，告诉用户这些结果是怎么来的。 */
     val searchNote: String? = null,
+    /**
+     * 本次被跳过的源（封锁 / 验证冷却 / 网络冷却），每条一句原因。
+     * 单独存成列表而不是拼好的长句：界面默认折叠成一行，点开才逐条显示。
+     */
+    val skippedSources: List<String> = emptyList(),
     val error: String? = null,
     /** 发现页无关键词时的推荐流：真跑跨源搜索得到，不是内置假数据。 */
     val recommendations: List<AggregatedVod> = emptyList(),
@@ -104,19 +109,23 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         if (enabled == 0) {
             _state.value = _state.value.copy(
                 searching = false, results = emptyList(), history = history,
-                noEnabledSources = true, error = null, searchNote = null
+                noEnabledSources = true, error = null, searchNote = null, skippedSources = emptyList()
             )
             return
         }
         _state.value = _state.value.copy(
             searching = true, history = history, error = null,
-            noEnabledSources = false, searchNote = null
+            noEnabledSources = false, searchNote = null, skippedSources = emptyList()
         )
         viewModelScope.launch {
             val fallback = AppContainer.aiSearchFallbackOrNull()
             val report = runCatching { withContext(Dispatchers.IO) { AppContainer.searchEngine.search(keyword, aiFallback = fallback) } }
             report.fold(
                 onSuccess = { result ->
+                    // 先按源统计拦截量再聚合：整库是成人内容的源要在这里被下线，
+                    // 而不是每次搜索都拦一遍、源还留着。
+                    var filtered = result.hits.count { ContentFilter.blocked(it) }
+                    var takenOffline = AppContainer.sourceContentGuard.review(result.hits)
                     var cards = VodAggregator.aggregate(result.hits)
                     var failed = result.outcomes.count { !it.success }
                     var aiAssisted = result.outcomes.any { it.aiAssisted }
@@ -137,6 +146,8 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                                 }.getOrNull() ?: continue
                                 failed = retry.outcomes.count { !it.success }
                                 aiAssisted = retry.outcomes.any { it.aiAssisted }
+                                filtered += retry.hits.count { ContentFilter.blocked(it) }
+                                takenOffline += AppContainer.sourceContentGuard.review(retry.hits)
                                 val retryCards = VodAggregator.aggregate(retry.hits)
                                 if (retryCards.isNotEmpty()) {
                                     cards = retryCards
@@ -147,7 +158,13 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     // 被跳过的源（站方封锁 / 挑战失败冷却）给一句人话，别让用户以为「没结果」。
-                    val finalNote = listOfNotNull(note, skippedSourcesNote())
+                    // 拦了多少、下线了谁也要说清楚：结果变少了却不解释，用户会以为源坏了。
+                    val filteredNote = filtered.takeIf { it > 0 }?.let { "已过滤 $it 条不适宜内容" }
+                    val offlineNote = takenOffline.distinct().takeIf { it.isNotEmpty() }
+                        ?.let { "${it.joinToString("、")} 触碰内容红线，已自动下线" }
+                    // 降级说明、过滤与下线常显；被跳过源的逐条原因收进折叠块，
+                    // 十几个源各一句时，结果列表被一屏红字顶走就没法看了。
+                    val finalNote = listOfNotNull(note, filteredNote, offlineNote)
                         .joinToString("；")
                         .ifBlank { null }
                     _state.value = _state.value.copy(
@@ -156,13 +173,15 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                         failedSources = failed,
                         aiAssisted = aiAssisted,
                         searchNote = finalNote,
+                        skippedSources = skippedSourcesNotes(),
                         error = null
                     )
                 },
                 onFailure = { e ->
                     _state.value = _state.value.copy(
                         searching = false, results = emptyList(),
-                        error = "搜索失败：${e.message ?: "未知错误"}", searchNote = null
+                        error = "搜索失败：${e.message ?: "未知错误"}",
+                        searchNote = null, skippedSources = skippedSourcesNotes()
                     )
                 }
             )
@@ -172,9 +191,10 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 进入发现页、还没有关键词时预取推荐流。
      *
-     * 用随机抽的几条热搜关键词各跑一次跨源搜索再合并，所以卡片上的封面、年份、「N 个源」都是真数据。
+     * 用 [RecommendationSeeds] 里随机抽的几条片名各跑一次跨源搜索再合并，所以卡片上的封面、年份、「N 个源」都是真数据。
+     * 种子池刻意与「热门搜索」那 6 条分开，否则这一层只是把热搜又渲染一遍。
      * 订阅源多半有反爬/风控，这里按「尽量少打源」设计：
-     *  ① 推荐流落盘缓存 12 小时，TTL 内直接读盘、零网络；
+     *  ① 推荐流落盘缓存 12 小时，TTL 内且种子池没换过时直接读盘、零网络；
      *  ② 上次拉空后的 30 分钟内不再重试（不然每次切进发现页都重打一遍）；
      *  ③ 只搜已缓存搜索规则的源，不替用户对没探测过的站跑探测；
      *  ④ 关键词随机抽取、之间留 1–2 秒随机间隔，不打固定节奏的批量请求。
@@ -194,38 +214,44 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(noEnabledSources = false)
         if (_state.value.recommendationsLoading || _state.value.recommendations.isNotEmpty()) return
         recommendJob = viewModelScope.launch {
-            // ① 先读盘：TTL 内直接复用缓存，不碰任何订阅源。
+            val seedStamp = RecommendationSeeds.fingerprint()
+            // ① 先读盘：TTL 内、且是同一批种子取来的缓存直接复用，不碰任何订阅源。
             val cached = withContext(Dispatchers.IO) {
-                AppContainer.recommendationStore.cached(System.currentTimeMillis()) { id ->
+                AppContainer.recommendationStore.cached(System.currentTimeMillis(), seedStamp) { id ->
                     sources.firstOrNull { it.id == id }
                 }
             }
             if (cached != null) {
-                _state.value = _state.value.copy(recommendations = cached, recommendationsLoading = false)
+                // 缓存可能是旧版本存的（那时还没有内容筛选），读盘后再过一遍筛选层，
+                // 免得「拦了新搜索、旧卡片照旧显示」。
+                val usable = cached.filter { card -> card.hits.any { !ContentFilter.blocked(it) } }
+                _state.value = _state.value.copy(recommendations = usable, recommendationsLoading = false)
                 return@launch
             }
-            // ② 上次拉空且还在冷却期：这次不重试。
+            // ② 上次拉空且还在冷却期（种子池没换过）：这次不重试。
             val cooling = withContext(Dispatchers.IO) {
-                AppContainer.recommendationStore.inEmptyCooldown(System.currentTimeMillis())
+                AppContainer.recommendationStore.inEmptyCooldown(System.currentTimeMillis(), seedStamp)
             }
             if (cooling) return@launch
             _state.value = _state.value.copy(recommendationsLoading = true)
             val groups = withContext(Dispatchers.IO) {
-                HotSearchCatalog.prefetch().mapIndexed { index, keyword ->
+                RecommendationSeeds.prefetch().mapIndexed { index, keyword ->
                     // ④ 关键词之间留随机间隔，把批量请求拆散。
                     if (index > 0) delay(1_000L + Random.nextLong(1_000L))
                     runCatching {
-                        VodAggregator.aggregate(
-                            AppContainer.searchEngine.search(keyword, requireRule = true).hits
-                        )
+                        // 推荐流同样过一遍内容红线：成人源往往就是在这里被反复打到的
+                        // （种子是片名，成人源照样召回成人条目），拦完顺手把源下线。
+                        val hits = AppContainer.searchEngine.search(keyword, requireRule = true).hits
+                        AppContainer.sourceContentGuard.review(hits)
+                        VodAggregator.aggregate(hits)
                     }.getOrDefault(emptyList())
                 }
             }
             val cards = RecommendationRules.merge(groups)
             withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
-                if (cards.isEmpty()) AppContainer.recommendationStore.markEmptyAttempt(now)
-                else AppContainer.recommendationStore.save(cards, now)
+                if (cards.isEmpty()) AppContainer.recommendationStore.markEmptyAttempt(now, seedStamp)
+                else AppContainer.recommendationStore.save(cards, now, seedStamp)
             }
             _state.value = _state.value.copy(
                 recommendations = cards,
@@ -241,7 +267,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
      * 缺这一条时全部源冷却，界面只剩一句「没搜到」，用户看不出源被跳过了。
      * 只汇报启用中的源，未启用的不打扰用户。
      */
-    private fun skippedSourcesNote(): String? {
+    private fun skippedSourcesNotes(): List<String> {
         val now = System.currentTimeMillis()
         return AppContainer.sourceStore.sources()
             .filter { it.enabled }
@@ -253,8 +279,6 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                 reason?.let { "${SourceStatusRules.hostOf(source.normalizedBase)} $it" }
             }
             .distinct()
-            .takeIf { it.isNotEmpty() }
-            ?.joinToString("；")
     }
 
     fun removeHistory(keyword: String) {
@@ -772,6 +796,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** 清除「最近浏览」：只清浏览记录列表，清完立刻重新发布首页状态。 */
+    fun clearRecent() {
+        AppContainer.playbackProgress.clearRecentPlays()
+        publish()
+    }
+
     /**
      * 首页「正在播放」的在线续播：凭上次记录的播放页地址重新解析流。
      * 解析结果通过回调返回（null = 解析失败，界面提示换一集/换个源）。
@@ -915,7 +945,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 var firstNonEmpty: List<AggregatedVod> = emptyList()
                 for (keyword in MediaTitle.searchKeys(title)) {
                     val found = runCatching {
-                        VodAggregator.aggregate(AppContainer.searchEngine.search(keyword).hits)
+                        val hits = AppContainer.searchEngine.search(keyword).hits
+                        AppContainer.sourceContentGuard.review(hits)
+                        VodAggregator.aggregate(hits)
                     }.getOrDefault(emptyList())
                     if (found.isEmpty()) continue
                     if (RecentPlayLog.hasMatch(found, title)) return@withContext found
@@ -1056,6 +1088,8 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
                     healthText = when {
                         blocked -> SourceStatusRules.BLOCKED_REASON
                         challengeFailed -> SourceStatusRules.CHALLENGE_COOLDOWN_NOTE
+                        !source.enabled && AppContainer.sourceContentStore.offlineReason(source.id) != null ->
+                            "已停用 · 内容不适宜"
                         !source.enabled -> "已停用"
                         tier == SourceCooldownTier.LONG_TERM -> "长期不可用 · 连续失败 ${health.consecutiveFailures} 次"
                         SourceHealthPolicy.isCoolingDown(health, now) -> "网络异常 · 连续失败 ${health.consecutiveFailures} 次"
@@ -1087,7 +1121,9 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
                     refresh()
                     _state.value = _state.value.copy(
                         catalogSyncing = false,
-                        catalogSyncMessage = "${result.origin}已同步 ${result.total} 个成功源：新增 ${result.added}，更新 ${result.updated}"
+                        // 海报源跟着同一份清单走，同步结果里一并说明，用户不用单独管它。
+                        catalogSyncMessage = "${result.origin}已同步 ${result.total} 个成功源：新增 ${result.added}，更新 ${result.updated}" +
+                            " · 海报源 ${result.posterTotal} 个"
                     )
                 }
                 .onFailure { error ->
@@ -1102,23 +1138,6 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
     /** 统一海报源开关：关掉就完全沿用原站图，已缓存的海报照用。 */
     fun setPosterLookup(enabled: Boolean) {
         AppContainer.posterSources.setEnabled(enabled)
-        refresh()
-    }
-
-    /** 加一个海报元数据地址（填域名或整条接口地址都行）；地址不合法返回 false。 */
-    fun addPosterSource(base: String): Boolean {
-        val added = AppContainer.posterSources.add(base)
-        if (added) refresh()
-        return added
-    }
-
-    fun removePosterSource(id: String) {
-        AppContainer.posterSources.remove(id)
-        refresh()
-    }
-
-    fun setPosterSourceEnabled(id: String, enabled: Boolean) {
-        AppContainer.posterSources.setSourceEnabled(id, enabled)
         refresh()
     }
 
@@ -1321,6 +1340,9 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setEnabled(id: String, enabled: Boolean) {
         AppContainer.sourceStore.setEnabled(id, enabled)
+        // 用户手动重新启用 = 给他一次重新证明的机会：清掉累计的拦截计数与下线标记，
+        // 否则旧账会让他刚打开又被自动关掉。
+        if (enabled) AppContainer.sourceContentStore.clear(id)
         refresh()
     }
 

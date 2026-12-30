@@ -222,4 +222,13 @@ class DestructiveActionsTest {
         assertEquals("已删除 5 项", DestructiveCopy.deletedCountToast(5))
         assertEquals("已删除，5 秒内可撤销", DestructiveCopy.singleDeleteUndoMessage())
     }
+
+    @Test
+    fun `清除最近浏览的文案说清不碰下载与续播进度`() {
+        assertEquals("清除最近浏览记录？", DestructiveCopy.clearRecentTitle())
+        val body = DestructiveCopy.clearRecentBody(7)
+        assert(body.contains("7 条"))
+        assert(body.contains("续播进度不受影响"))
+        assertEquals("已清除 7 条最近浏览记录", DestructiveCopy.clearedRecentToast(7))
+    }
 }

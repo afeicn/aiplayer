@@ -200,6 +200,8 @@ private fun PlayerApp(activity: MainActivity) {
     var pendingSourceDeleteConfirm by remember { mutableStateOf(false) }
     // 「删除整部」待确认：要删的下载 id 列表 + 体积文案（确认框文案用）。
     var pendingEpisodeDelete by remember { mutableStateOf<Pair<List<String>, String>?>(null) }
+    // 首页「最近浏览」的清除确认（只清浏览记录，不碰下载与续播进度）。
+    var pendingRecentClearConfirm by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     // 全局动效开关（系统动画缩放）；首页/发现页滚动状态提升到这一层，切页不丢滚动位置。
     val motionOn = rememberMotionEnabled()
@@ -484,11 +486,13 @@ private fun PlayerApp(activity: MainActivity) {
             }
         }
     }
-    BackHandler(page != Page.HOME || sheetTarget != null || showAddSource || pendingSourceDeleteConfirm || pendingEpisodeDelete != null) {
+    BackHandler(page != Page.HOME || sheetTarget != null || showAddSource || pendingSourceDeleteConfirm ||
+        pendingEpisodeDelete != null || pendingRecentClearConfirm) {
         when {
             showAddSource -> showAddSource = false
             pendingSourceDeleteConfirm -> pendingSourceDeleteConfirm = false
             pendingEpisodeDelete != null -> pendingEpisodeDelete = null
+            pendingRecentClearConfirm -> pendingRecentClearConfirm = false
             page == Page.SOURCES && sourcesState.managing -> sourcesVm.exitManage()
             sheetTarget != null -> sheetTarget = null
             else -> goBack()
@@ -539,6 +543,7 @@ private fun PlayerApp(activity: MainActivity) {
                 onDownloads = { page = Page.DOWNLOADS },
                 onSources = { page = Page.SOURCES },
                 downloadCount = inFlight,
+                onClearRecent = { pendingRecentClearConfirm = true },
                 // 「已下载」卡片点击进详情页（看集数/海报/管理），播放走卡上的播放按钮。
                 onOpenSeries = { series -> openDetails(DetailTarget.Offline(series)) },
                 onPlay = { series ->
@@ -733,9 +738,6 @@ private fun PlayerApp(activity: MainActivity) {
                 tidyNaming = tidyNaming,
                 onSetTidyNaming = { downloadsVm.setTidyNaming(it) },
                 onSetPosterLookup = { sourcesVm.setPosterLookup(it) },
-                onAddPosterSource = { sourcesVm.addPosterSource(it) },
-                onRemovePosterSource = { sourcesVm.removePosterSource(it) },
-                onSetPosterSourceEnabled = { id, on -> sourcesVm.setPosterSourceEnabled(id, on) },
                 onSetCatalogAutoSync = { sourcesVm.setCatalogAutoSync(it) },
                 onSyncCatalog = { sourcesVm.syncSourceCatalog() },
                 onBack = ::goBack,
@@ -871,6 +873,21 @@ private fun PlayerApp(activity: MainActivity) {
                 // 从离线详情页发起的：这部剧已经没了，退回它来的那一页。
                 if (page == Page.DETAIL) goBack()
                 scope.launch { snackbar.showSnackbar(DestructiveCopy.deletedEpisodeCountToast(ids.size)) }
+            },
+            dismissText = "取消"
+        )
+    }
+    if (pendingRecentClearConfirm) {
+        val recentCount = homeState.recent.size
+        SoftDialog(
+            onDismissRequest = { pendingRecentClearConfirm = false },
+            title = DestructiveCopy.clearRecentTitle(),
+            text = { Text(DestructiveCopy.clearRecentBody(recentCount)) },
+            confirmText = "清除",
+            onConfirm = {
+                homeVm.clearRecent()
+                pendingRecentClearConfirm = false
+                scope.launch { snackbar.showSnackbar(DestructiveCopy.clearedRecentToast(recentCount)) }
             },
             dismissText = "取消"
         )

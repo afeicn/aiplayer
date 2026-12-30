@@ -16,13 +16,17 @@ data class SourceCatalogSyncResult(
     val updated: Int,
     val total: Int,
     val origin: String,
-    val completedAt: Long
+    val completedAt: Long,
+    /** 同步后本机在用的海报源条数（清单没带 `posterSources` 段时保持原样）。 */
+    val posterTotal: Int = 0
 )
 
 /** Keeps the verified source list in sync from GitHub, with the packaged catalog as an offline fallback. */
 class SourceCatalogSyncManager(
     context: Context,
-    private val sourceStore: OnlineSourceStore
+    private val sourceStore: OnlineSourceStore,
+    private val posterSourceStore: PosterSourceStore,
+    private val contentFilterStore: ContentFilterStore
 ) {
     private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
@@ -52,23 +56,34 @@ class SourceCatalogSyncManager(
 
     suspend fun syncNow(): SourceCatalogSyncResult = withContext(Dispatchers.IO) {
         val downloaded = runCatching { fetchRemoteCatalog() }.getOrNull()
-        val entries = downloaded?.let { runCatching { parseCatalogEntries(it) }.getOrNull() }
-            ?.takeIf { it.isNotEmpty() }
-        val (catalog, origin) = if (entries != null) {
-            entries to "远端清单"
+        val remote = downloaded?.let { runCatching { parseCatalogEntries(it) }.getOrNull() }?.takeIf { it.isNotEmpty() }
+        // 海报源跟订阅源读同一份清单文本：远端能用就都用远端，否则都退回内置清单，
+        // 不出现「订阅源是新的、海报源还是旧的」这种混着的状态。
+        val (catalog, rawUsed, origin) = if (remote != null) {
+            Triple(remote, downloaded!!, "远端清单")
         } else {
-            val bundled = appContext.assets.open(ASSET_NAME).bufferedReader().use { parseCatalogEntries(it.readText()) }
-            bundled to "内置清单"
+            val bundled = appContext.assets.open(ASSET_NAME).bufferedReader().use { it.readText() }
+            Triple(parseCatalogEntries(bundled), bundled, "内置清单")
         }
         require(catalog.isNotEmpty()) { "成功源清单为空" }
+        val posters = runCatching { parsePosterEntries(rawUsed) }.getOrDefault(emptyList())
+        // 内容筛选词表的增删也走这一份清单：线上误杀一部正片，改清单就能撤词，不用发版。
+        // 清单里没有 contentFilter 段时不动本机词表（多半是清单回滚，不是要撤保护）。
+        val filterRules = runCatching { parseContentFilter(rawUsed) }.getOrNull()
+        if (filterRules != null && !filterRules.isEmpty) {
+            contentFilterStore.save(filterRules)
+            ContentFilter.configure(filterRules)
+        }
 
         val merged = sourceStore.mergeCatalogSources(catalog)
+        val posterTotal = posterSourceStore.replaceCatalogSources(posters)
         val completedAt = System.currentTimeMillis()
         prefs.edit()
             .putLong(KEY_LAST_SYNC_AT, completedAt)
             .putLong(KEY_LAST_ATTEMPT_AT, completedAt)
             .putInt(KEY_LAST_ADDED, merged.first)
             .putInt(KEY_LAST_UPDATED, merged.second)
+            .putInt(KEY_LAST_POSTERS, posterTotal)
             .putString(KEY_LAST_ORIGIN, origin)
             .apply()
         SourceCatalogSyncResult(
@@ -76,12 +91,13 @@ class SourceCatalogSyncManager(
             updated = merged.second,
             total = catalog.size,
             origin = origin,
-            completedAt = completedAt
+            completedAt = completedAt,
+            posterTotal = posterTotal
         )
     }
 
     private fun fetchRemoteCatalog(): String {
-        val connection = URL(REMOTE_CATALOG_URL).openConnection() as HttpURLConnection
+        val connection = URL(catalogUrl(System.currentTimeMillis())).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 5_000
             connection.readTimeout = 8_000
@@ -141,6 +157,60 @@ class SourceCatalogSyncManager(
         }
 
 
+        /**
+         * 海报源清单（`posterSources` 段）：地址同样收 http 与 https，缺地址的丢掉。
+         * 老清单没有这一段时返回空列表，由 [PosterSourceStore.replaceCatalogSources] 保留上一次的结果。
+         */
+        internal fun parsePosterEntries(raw: String): List<PosterMetadataSource> {
+            val items = JSONObject(raw).optJSONArray("posterSources") ?: JSONArray()
+            return buildList {
+                for (index in 0 until items.length()) {
+                    val item = items.optJSONObject(index) ?: continue
+                    val base = PosterSourceRules.normalizeBase(item.optString("base"))
+                    if (base.isEmpty()) continue
+                    val host = PosterSourceRules.displayName(base)
+                    add(
+                        PosterMetadataSource(
+                            id = item.optString("id").trim().ifBlank { "poster-$host" },
+                            name = item.optString("name").trim().ifBlank { host },
+                            base = base,
+                            // 清单里写 "enabled": false 就是云端临时下线这个地址（条目保留、不参与查询），
+                            // 比直接从清单里删掉更好回滚。
+                            enabled = item.optBoolean("enabled", true)
+                        )
+                    )
+                }
+            }
+        }
+
+        /**
+         * 内容筛选词表的增删（`contentFilter` 段）。六个数组都可以缺，缺的就是空。
+         * 没有这一段时返回空规则，调用方据此保留本机词表。
+         */
+        internal fun parseContentFilter(raw: String): ContentFilterRules {
+            val obj = JSONObject(raw).optJSONObject("contentFilter") ?: return ContentFilterRules()
+            fun arr(key: String): List<String> {
+                val items = obj.optJSONArray(key) ?: return emptyList()
+                return buildList {
+                    for (i in 0 until items.length()) add(items.optString(i).trim())
+                }.filter { it.isNotEmpty() }
+            }
+            return ContentFilterRules(
+                categoryAdd = arr("categoryAdd"),
+                categoryRemove = arr("categoryRemove"),
+                titleAdd = arr("titleAdd"),
+                titleRemove = arr("titleRemove"),
+                junkAdd = arr("junkAdd"),
+                junkRemove = arr("junkRemove")
+            )
+        }
+
+        /**
+         * 清单地址加一个时间戳参数：raw.githubusercontent.com 的 edge 缓存 max-age=300，
+         * 移动网络出口常常命中旧副本，表现为「刚推的新源同步不到」。带参数后每次都是新 URL。
+         */
+        internal fun catalogUrl(timestamp: Long): String = "$REMOTE_CATALOG_URL?ts=$timestamp"
+
         const val REMOTE_CATALOG_URL =
             "https://raw.githubusercontent.com/afeicn/aiplayer/main/app/src/main/assets/source_catalog.json"
         private const val ASSET_NAME = "source_catalog.json"
@@ -151,6 +221,7 @@ class SourceCatalogSyncManager(
         private const val KEY_LAST_ATTEMPT_AT = "last_attempt_at"
         private const val KEY_LAST_ADDED = "last_added"
         private const val KEY_LAST_UPDATED = "last_updated"
+        private const val KEY_LAST_POSTERS = "last_posters"
         private const val KEY_LAST_ORIGIN = "last_origin"
     }
 }
