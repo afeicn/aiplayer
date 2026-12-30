@@ -1,5 +1,6 @@
 package com.afeicn.aiplayer
 
+import org.json.JSONObject
 import java.net.URL
 import java.net.URLEncoder
 
@@ -40,6 +41,7 @@ object SearchRuleDetector {
         val method = if (formAttrs["method"].equals("post", ignoreCase = true)) SearchMethod.POST else SearchMethod.GET
         val hidden = linkedMapOf<String, String>()
         var keywordParam = "keyboard"
+        var foundKeywordInput = false
         INPUT_TAG.findAll(region).forEach { match ->
             val attrs = parseAttrs(match.value)
             val name = attrs["name"] ?: return@forEach
@@ -47,9 +49,13 @@ object SearchRuleDetector {
             when {
                 type == "hidden" -> hidden[name] = attrs["value"].orEmpty()
                 type in setOf("submit", "button", "image", "reset") -> return@forEach
-                else -> keywordParam = name
+                else -> {
+                    keywordParam = name
+                    foundKeywordInput = true
+                }
             }
         }
+        if (!foundKeywordInput) return null
         return DetectedForm(action, method, keywordParam, hidden)
     }
 
@@ -83,7 +89,22 @@ object SearchRuleDetector {
                 )
             }
         }
+        if (KubbVideoAdapter.supports(base)) {
+            rules += KubbVideoAdapter.searchRule()
+        }
         rules += listOf(
+            // 常见前后端分离站点的 JSON 搜索 API；404/405 会自动跳过，命中后按实测规则保存。
+            SearchRule(SearchRuleKind.CUSTOM, method = SearchMethod.POST, urlTemplate = "$base/api/search",
+                keywordParam = "q", staticParams = mapOf("type" to "all"), resultParser = "json", jsonBody = true),
+            // 常见自建站与前后端分离视频站的搜索入口。JS 接管的表单可能没有可读 action/name。
+            SearchRule(SearchRuleKind.CUSTOM, keywordParam = "q", resultParser = "auto",
+                urlTemplate = "$base/search?q={kw}"),
+            SearchRule(SearchRuleKind.CUSTOM, keywordParam = "wd", resultParser = "auto",
+                urlTemplate = "$base/search?wd={kw}"),
+            SearchRule(SearchRuleKind.CUSTOM, keywordParam = "keyword", resultParser = "auto",
+                urlTemplate = "$base/search?keyword={kw}"),
+            SearchRule(SearchRuleKind.CUSTOM, keywordParam = "q", resultParser = "auto",
+                urlTemplate = "$base/?q={kw}"),
             SearchRule(SearchRuleKind.EMPIRE_GET, keywordParam = "keyboard", resultParser = "empire",
                 urlTemplate = "$base/e/search/?keyboard={kw}"),
             SearchRule(SearchRuleKind.EMPIRE_GET, keywordParam = "keyboard", resultParser = "empire",
@@ -117,10 +138,17 @@ object SearchRuleDetector {
     }
 
     /** 由规则构造 POST 请求体：隐藏字段 + 关键词字段。 */
-    fun buildPostBody(rule: SearchRule, keyword: String): String =
-        (rule.staticParams + (rule.keywordParam to keyword)).entries.joinToString("&") { (k, v) ->
+    fun buildPostBody(rule: SearchRule, keyword: String): String {
+        val fields = rule.staticParams + (rule.keywordParam to keyword)
+        if (rule.jsonBody) {
+            val json = JSONObject()
+            fields.forEach { (key, value) -> json.put(key, value) }
+            return json.toString()
+        }
+        return fields.entries.joinToString("&") { (k, v) ->
             "${enc(k)}=${enc(v)}"
         }
+    }
 
     /** 手填模板替换：`{base}` 站点基址、`{kw}`/`{keyword}` 关键词（URL 编码）。 */
     fun substituteTemplate(template: String, baseUrl: String, keyword: String): String {

@@ -31,6 +31,13 @@ class DownloadPreferences(context: Context) {
         prefs.edit().putBoolean("allow_mobile_data", value).apply()
     }
 
+    /** 下载节奏档位 id（fast/standard/conservative），默认标准。 */
+    fun downloadPace(): String = prefs.getString("download_pace", "standard") ?: "standard"
+
+    fun setDownloadPace(value: String) {
+        prefs.edit().putString("download_pace", value).apply()
+    }
+
     fun tidyNaming(): Boolean = prefs.getBoolean("tidy_naming", true)
 
     fun setTidyNaming(value: Boolean) {

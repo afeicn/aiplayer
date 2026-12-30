@@ -138,6 +138,37 @@ class WebLinkResolverTest {
     }
 
     @Test
+    fun base64ObfuscatedStreamUrlIsDecoded() {
+        // 独播库播放页真实样本：url 先 percent-encode 再 base64，页面里没有 .m3u8 字面量。
+        val html = """<script>var player_aaaa={"url":"aHR0cHMlM0EvL3ZpZC5kYm9rdXR2LmNvbS8yMDI2MDUwNS9seGotZHpzZnotMDEtMDJGNTMyMkI2Lm1wNC9jaHVua2xpc3QubTN1OA=="};</script>"""
+        assertEquals(
+            listOf("https://vid.dbokutv.com/20260505/lxj-dzsfz-01-02F5322B6.mp4/chunklist.m3u8"),
+            WebLinkParser.extractBase64StreamUrls(html)
+        )
+    }
+
+    @Test
+    fun base64CandidateEntersStreamCandidatesWithPageOriginReferer() {
+        val html = """<script>var player_aaaa={"url":"aHR0cHMlM0EvL3ZpZC5kYm9rdXR2LmNvbS8yMDI2MDUwNS9seGotZHpzZnotMDEtMDJGNTMyMkI2Lm1wNC9jaHVua2xpc3QubTN1OA=="};</script>"""
+        val candidates = WebLinkParser.extractStreamCandidates(html, "https://www.dbku.tv/vodplay/144727-1-1.html")
+        assertEquals(
+            listOf("https://vid.dbokutv.com/20260505/lxj-dzsfz-01-02F5322B6.mp4/chunklist.m3u8"),
+            candidates.map { it.url }
+        )
+        assertEquals("https://www.dbku.tv/", candidates.single().referer)
+    }
+
+    @Test
+    fun base64OfNonStreamContentIsIgnored() {
+        val html = """
+            <script>var url = "aHR0cHM6Ly9leGFtcGxlLmNvbS9wbGF5ZXIuaHRtbA==";</script>
+            <script>var playUrl = "PCFET0NUWVBFIGh0bWw+PGh0bWw+bm90IGEgdXJsIGF0IGFsbDwvaHRtbD4=";</script>
+        """.trimIndent()
+        assertTrue(WebLinkParser.extractBase64StreamUrls(html).isEmpty())
+        assertTrue(WebLinkParser.extractStreamCandidates(html, "https://site.com/watch.html").isEmpty())
+    }
+
+    @Test
     fun jsEscapedAbsoluteM3u8IsUnescapedBeforeResolving() {
         // booksru 播放页的真实写法：JSON 里的 url 是 JS 转义形态。
         val escaped = """https:\/\/vip.dytt-tvs.com\/20261015\/41334_b9a460fc\/index.m3u8"""

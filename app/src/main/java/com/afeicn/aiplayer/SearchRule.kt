@@ -45,7 +45,9 @@ data class SearchRule(
     val keywordParam: String = "wd",
     val staticParams: Map<String, String> = emptyMap(),
     val followRedirectAsGet: Boolean = false,
-    val resultParser: String = "auto"
+    val resultParser: String = "auto",
+    /** POST 正文按 JSON 编码；默认沿用表单编码，兼容已保存规则。 */
+    val jsonBody: Boolean = false
 ) {
     /** 手填模板规则（含 `{kw}` 占位符）。 */
     val isManual: Boolean get() = kind == SearchRuleKind.CUSTOM
@@ -87,6 +89,7 @@ data class SearchRule(
                 .put("staticParams", static)
                 .put("followRedirectAsGet", rule.followRedirectAsGet)
                 .put("resultParser", rule.resultParser)
+                .put("jsonBody", rule.jsonBody)
                 .toString()
         }
 
@@ -106,7 +109,8 @@ data class SearchRule(
                 keywordParam = obj.optString("keywordParam").ifBlank { "wd" },
                 staticParams = static,
                 followRedirectAsGet = obj.optBoolean("followRedirectAsGet"),
-                resultParser = obj.optString("resultParser").ifBlank { "auto" }
+                resultParser = obj.optString("resultParser").ifBlank { "auto" },
+                jsonBody = obj.optBoolean("jsonBody", false)
             )
         }
     }

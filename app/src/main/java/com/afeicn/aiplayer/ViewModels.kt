@@ -537,7 +537,8 @@ class EpisodeSheetViewModel : ViewModel() {
         }
         val page = pageSource ?: return
         val count = SubscriptionPipeline.enqueueRangeResolving(
-            AppContainer.appContext, title, page, pageDetailUrl, partition.addable.sorted(), cover = sheetCover
+            AppContainer.appContext, title, page, pageDetailUrl, partition.addable.sorted(),
+            cover = sheetCover, ai = AppContainer.aiClientOrNull()
         )
         _state.value = _state.value.copy(
             notice = "已提交 $count 集，正在获取下载地址" +
@@ -567,12 +568,17 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
     val pendingRemoval: StateFlow<Set<String>> = OfflineDownloadManager.pendingRemoval
     /** 缓存占用由后台统计后发布，界面不再在主线程遍历下载目录。 */
     val cacheSizeText: StateFlow<String> = OfflineDownloadManager.cacheSizeTextFlow
+    /** 下载页专用：总数拆成「下载 X · 播放缓存 Y」。 */
+    val cacheBreakdownText: StateFlow<String> = OfflineDownloadManager.cacheBreakdownFlow
 
     private val _allowMobileData = MutableStateFlow(AppContainer.downloadPrefs.allowMobileData())
     val allowMobileData: StateFlow<Boolean> = _allowMobileData.asStateFlow()
 
     private val _tidyNaming = MutableStateFlow(AppContainer.downloadPrefs.tidyNaming())
     val tidyNaming: StateFlow<Boolean> = _tidyNaming.asStateFlow()
+
+    private val _downloadPace = MutableStateFlow(AppContainer.downloadPrefs.downloadPace())
+    val downloadPace: StateFlow<String> = _downloadPace.asStateFlow()
 
     /** 下载收尾整理名字的结果：界面据此给一条能撤销的反馈。 */
     val namingTidy: SharedFlow<OfflineDownloadManager.NamingTidyResult> = OfflineDownloadManager.namingTidyFlow
@@ -607,11 +613,45 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 批量暂停：只碰状态允许 PAUSE 的任务（排队 / 下载中）。 */
+    fun pauseAll() = batchTargets(OfflineAction.PAUSE).forEach { pause(it) }
+
+    /** 批量开始：碰已暂停 / 等待网络 / 等待 WiFi；仍走网络闸门，不允许的网络下不会硬下载。 */
+    fun resumeAll() = batchTargets(OfflineAction.RESUME).forEach { resume(it) }
+
+    /** 批量重试：全部失败任务重新入队；「获取地址失败」占位走重新解析，与单条重试同路径。 */
+    fun retryAll() = activeTasks().filter { it.state == DownloadTaskState.FAILED }.forEach { retry(it) }
+
+    private fun batchTargets(action: OfflineAction) =
+        OfflineDownloadRules.batchTargets(activeTasks(), action)
+
+    /** 批量动作跳过正在删除中的任务（5 秒撤销窗口内它们还会出现在快照里）。 */
+    private fun activeTasks() = downloads.value.filter { it.item.id !in pendingRemoval.value }
+
     fun remove(id: String) = OfflineDownloadManager.removeWithUndo(AppContainer.appContext, id)
     fun undoRemove(id: String) = OfflineDownloadManager.undoRemove(id)
 
     /** 按剧整体删除（确认对话框之后调用）：逐条立即删除，不走单集那 5 秒撤销窗口。 */
     fun removeBatch(ids: List<String>) = ids.forEach { OfflineDownloadManager.remove(AppContainer.appContext, it) }
+
+    private val _playbackCacheText = MutableStateFlow("")
+    val playbackCacheText: StateFlow<String> = _playbackCacheText.asStateFlow()
+
+    /** 刷新播放缓存占用文案（进设置页、清理后各刷一次）。 */
+    fun refreshPlaybackCacheSize() {
+        viewModelScope.launch {
+            _playbackCacheText.value = withContext(Dispatchers.IO) {
+                OfflineDownloadRules.formatBytes(OfflineDownloadManager.playbackCacheBytes(AppContainer.appContext))
+            }
+        }
+    }
+
+    fun clearPlaybackCache() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { OfflineDownloadManager.clearPlaybackCache(AppContainer.appContext) }
+            refreshPlaybackCacheSize()
+        }
+    }
 
     fun setAllowMobileData(value: Boolean) {
         AppContainer.downloadPrefs.setAllowMobileData(value)
@@ -622,6 +662,12 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
     fun setTidyNaming(value: Boolean) {
         AppContainer.downloadPrefs.setTidyNaming(value)
         _tidyNaming.value = value
+    }
+
+    fun setDownloadPace(value: String) {
+        AppContainer.downloadPrefs.setDownloadPace(value)
+        _downloadPace.value = value
+        OfflineDownloadManager.onPaceChanged()
     }
 
     /** 撤销一整批改名（名字与集号进度都还原），返回还原条数。 */
@@ -920,7 +966,11 @@ data class SourcesUiState(
     val selection: SourceSelection = SourceSelection(),
     /** 统一海报源：总开关（默认开）与地址列表，设置页那张卡片用。 */
     val posterLookup: Boolean = true,
-    val posterSources: List<PosterMetadataSource> = emptyList()
+    val posterSources: List<PosterMetadataSource> = emptyList(),
+    val catalogAutoSync: Boolean = true,
+    val catalogSyncing: Boolean = false,
+    val catalogCount: Int = 0,
+    val catalogSyncMessage: String? = null
 )
 
 class SourcesViewModel(app: Application) : AndroidViewModel(app) {
@@ -931,7 +981,9 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
                 enabled = AppContainer.aiSettings.enabled(),
                 apiKey = AppContainer.aiSettings.apiKey(),
                 model = AppContainer.aiSettings.model()
-            )
+            ),
+            catalogAutoSync = AppContainer.sourceCatalogSync.autoSyncEnabled(),
+            catalogCount = AppContainer.sourceCatalogSync.bundledEntryCount()
         )
     )
     val state: StateFlow<SourcesUiState> = _state.asStateFlow()
@@ -981,8 +1033,37 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
                 )
             },
             posterLookup = AppContainer.posterSources.enabled(),
-            posterSources = AppContainer.posterSources.sources()
+            posterSources = AppContainer.posterSources.sources(),
+            catalogAutoSync = AppContainer.sourceCatalogSync.autoSyncEnabled(),
+            catalogCount = AppContainer.sourceCatalogSync.bundledEntryCount()
         )
+    }
+
+    fun setCatalogAutoSync(enabled: Boolean) {
+        AppContainer.sourceCatalogSync.setAutoSyncEnabled(enabled)
+        _state.value = _state.value.copy(catalogAutoSync = enabled)
+        if (enabled) AppContainer.syncSourceCatalogIfDue()
+    }
+
+    fun syncSourceCatalog() {
+        if (_state.value.catalogSyncing) return
+        _state.value = _state.value.copy(catalogSyncing = true, catalogSyncMessage = "正在同步成功源清单…")
+        viewModelScope.launch {
+            runCatching { AppContainer.sourceCatalogSync.syncNow() }
+                .onSuccess { result ->
+                    refresh()
+                    _state.value = _state.value.copy(
+                        catalogSyncing = false,
+                        catalogSyncMessage = "${result.origin}已同步 ${result.total} 个成功源：新增 ${result.added}，更新 ${result.updated}"
+                    )
+                }
+                .onFailure { error ->
+                    _state.value = _state.value.copy(
+                        catalogSyncing = false,
+                        catalogSyncMessage = "同步失败：${error.message ?: "请稍后重试"}"
+                    )
+                }
+        }
     }
 
     /** 统一海报源开关：关掉就完全沿用原站图，已缓存的海报照用。 */
@@ -1064,7 +1145,17 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
                 appendProbeEvent(ProbeEvent("站点名称认出来了：$finalName", ProbeStepStatus.OK))
                 _state.update { it.copy(probeSession = it.probeSession?.copy(sourceName = finalName)) }
             }
-            saveProbed(source.copy(name = finalName), outcome, addressInfo, isNew = true)
+            val finalSource = source.copy(name = finalName)
+            val capability = outcome?.takeIf { it.success }?.let { search ->
+                runCatching {
+                    SourceCapabilityProbe.probe(
+                        AppContainer.appContext, finalSource, search,
+                        ai = AppContainer.aiClientOrNull(),
+                        onEvent = ::appendProbeEvent
+                    )
+                }.getOrNull()
+            }
+            saveProbed(finalSource, outcome, addressInfo, isNew = true, capability = capability)
             refresh()
         }
     }
@@ -1116,7 +1207,16 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
                     ) { event -> appendProbeEvent(event) }
                 }
             }.getOrNull()
-            saveProbed(normalized, outcome, addressInfo, isNew = false)
+            val capability = outcome?.takeIf { it.success }?.let { search ->
+                runCatching {
+                    SourceCapabilityProbe.probe(
+                        AppContainer.appContext, normalized, search,
+                        ai = AppContainer.aiClientOrNull(),
+                        onEvent = ::appendProbeEvent
+                    )
+                }.getOrNull()
+            }
+            saveProbed(normalized, outcome, addressInfo, isNew = false, capability = capability)
             refresh()
         }
     }
@@ -1126,7 +1226,8 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
         source: OnlineVideoSource,
         outcome: SourceProbeOutcome?,
         addressInfo: SourceAddress,
-        isNew: Boolean
+        isNew: Boolean,
+        capability: DownloadCapabilityResult? = null
     ) {
         if (outcome != null && outcome.success && outcome.rule != null) {
             AppContainer.sourceStore.save(source.copy(searchRule = outcome.rule, enabled = true))
@@ -1136,11 +1237,15 @@ class SourcesViewModel(app: Application) : AndroidViewModel(app) {
             val from = if (outcome.aiAssisted) "AI 提的入口，实测返回 ${outcome.itemCount} 条"
             else "试搜返回 ${outcome.itemCount} 条"
             val note = if (addressInfo.isSiteRoot) "" else "（已按站点根 ${addressInfo.siteBase} 保存）"
+            val mediaNote = capability?.let {
+                if (it.mediaReachable) "；媒体探查通过：${it.episodeCount} 集，${it.detail}"
+                else "；媒体探查未通过：${it.detail.ifBlank { "没有取得可访问的媒体地址" }}"
+            } ?: "；媒体探查未完成"
             _state.value = _state.value.copy(
                 probing = null,
                 probeSession = _state.value.probeSession?.copy(
                     done = true, success = true,
-                    conclusion = "探测通过，已启用「${source.name}」（${from}）$note"
+                    conclusion = "搜索入口探测通过，已启用「${source.name}」（${from}）$note$mediaNote"
                 ),
                 notice = "已探测到「${source.name}」的搜索入口（$from）$note"
             )

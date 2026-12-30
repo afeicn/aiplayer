@@ -31,6 +31,11 @@ object SubscriptionPipeline {
     /** 抓详情页并解析集数（帝国CMS 的 `/e/DownSys/play/?…` 已由 [EpisodeListParser] 通用兜底识别）。 */
     fun fetchEpisodes(detailUrl: String, fetcher: PageFetcher = defaultPageFetcher()): List<EpisodeLink> {
         val page = fetcher.fetch(detailUrl, null)
+        if (KubbVideoAdapter.supports(page.url)) {
+            val title = SearchResultsParser.detailTitle(page.body)
+            val episodes = KubbVideoAdapter.fetchEpisodes(title, page.url)
+            if (episodes.isNotEmpty()) return episodes
+        }
         return EpisodeListParser.extract(page.body, page.url)
     }
 
@@ -55,7 +60,10 @@ object SubscriptionPipeline {
     ): DetailFetch = withContext(Dispatchers.IO) {
         val referer = source.referer.takeIf { it.isNotBlank() }
         val page = runCatching { fetcher.fetch(detailUrl, referer) }.getOrNull() ?: return@withContext DetailFetch(emptyList(), false, null)
-        val deterministic = EpisodeListParser.extract(page.body, page.url)
+        val kubbEpisodes = if (KubbVideoAdapter.supports(page.url)) {
+            KubbVideoAdapter.fetchEpisodes(title, page.url)
+        } else emptyList()
+        val deterministic = kubbEpisodes.ifEmpty { EpisodeListParser.extract(page.body, page.url) }
         if (deterministic.isNotEmpty()) return@withContext DetailFetch(deterministic, false, page)
         if (ai == null) return@withContext DetailFetch(emptyList(), false, page)
         val extracted = ai.extractEpisodes(title, page.body, source.normalizedBase).take(50)
@@ -140,7 +148,9 @@ object SubscriptionPipeline {
         source: OnlineVideoSource,
         detailUrl: String,
         indices: List<Int>,
-        fetcher: PageFetcher = defaultPageFetcher()
+        fetcher: PageFetcher = defaultPageFetcher(),
+        context: Context? = null,
+        ai: DeepSeekClient? = null
     ): List<OfflineItem> = withContext(Dispatchers.IO) {
         if (indices.isEmpty()) return@withContext emptyList()
         if (source.type == SourceType.AUDIO) {
@@ -149,17 +159,20 @@ object SubscriptionPipeline {
                 links.getOrNull(index - 1)?.let { offlineItemForAudio(dramaTitle, source, index, it, totalEpisodes = links.size, detailUrl = detailUrl) }
             }
         } else {
-            // 详情页只抓一次：集数、海报与简介从同一份 HTML 解析，随下载记录落库。
-            // 抓取失败直接上抛（与音频分支同口径）：吞掉会变成「0 集的成功批次」，用户以为下完了。
-            val referer = source.referer.takeIf { it.isNotBlank() }
-            val page = fetcher.fetch(detailUrl, referer)
-            val episodes = EpisodeListParser.extract(page.body, page.url)
+            // 下载沿用选集面板的确定性解析 + AI 兜底结果，避免面板能看见集数、后台却找不到集数。
+            val fetched = fetchEpisodesWithFallback(detailUrl, dramaTitle, source, fetcher, ai)
+            val page = fetched.page ?: throw WebLinkFetchException("抓取详情页失败")
+            val episodes = fetched.episodes
             val poster = PosterFinder.find(page.body, page.url)
             val blurb = VodBlurbParser.extract(page.body)
             val byIndex = episodes.associateBy { it.index }
             indices.mapNotNull { index ->
                 val episode = byIndex[index] ?: return@mapNotNull null
-                val stream = resolveStream(episode.url, fetcher) ?: return@mapNotNull null
+                val stream = if (context != null) resolveStreamForDownload(
+                    episode.url, context, fetcher, source.referer.ifBlank { detailUrl }
+                )
+                    else resolveStream(episode.url, fetcher)
+                stream ?: return@mapNotNull null
                 offlineItemForEpisode(dramaTitle, source, episode, stream, totalEpisodes = episodes.size, detailUrl = detailUrl, cover = poster, blurb = blurb)
             }
         }
@@ -172,9 +185,10 @@ object SubscriptionPipeline {
         source: OnlineVideoSource,
         detailUrl: String,
         indices: List<Int>,
-        fetcher: PageFetcher = defaultPageFetcher()
+        fetcher: PageFetcher = defaultPageFetcher(),
+        ai: DeepSeekClient? = null
     ): BatchDownloadSummary {
-        val items = resolveItems(dramaTitle, source, detailUrl, indices, fetcher)
+        val items = resolveItems(dramaTitle, source, detailUrl, indices, fetcher, context, ai)
         return EpisodeBatchDownloader.enqueueEpisodes(context, items)
     }
 
@@ -206,13 +220,14 @@ object SubscriptionPipeline {
         detailUrl: String,
         indices: List<Int>,
         cover: String = "",
-        fetcher: PageFetcher = defaultPageFetcher()
+        fetcher: PageFetcher = defaultPageFetcher(),
+        ai: DeepSeekClient? = null
     ): Int {
         if (indices.isEmpty()) return 0
         val placeholders = indices.map { resolvingPlaceholder(dramaTitle, source, detailUrl, it, cover) }
         OfflineDownloadManager.registerResolving(context, placeholders)
         pipelineScope.launch {
-            resolveAndPromote(context, dramaTitle, source, detailUrl, indices, cover, fetcher)
+            resolveAndPromote(context, dramaTitle, source, detailUrl, indices, cover, fetcher, ai)
         }
         return placeholders.size
     }
@@ -226,7 +241,10 @@ object SubscriptionPipeline {
         val source = sourceFor(item)
         OfflineDownloadManager.registerResolving(context, listOf(item))
         pipelineScope.launch {
-            resolveAndPromote(context, item.title, source, item.resolveDetailUrl, listOf(item.resolveIndex), item.cover)
+            resolveAndPromote(
+                context, item.title, source, item.resolveDetailUrl, listOf(item.resolveIndex), item.cover,
+                ai = AppContainer.aiClientOrNull()
+            )
         }
     }
 
@@ -238,7 +256,8 @@ object SubscriptionPipeline {
         detailUrl: String,
         indices: List<Int>,
         cover: String = "",
-        fetcher: PageFetcher = defaultPageFetcher()
+        fetcher: PageFetcher = defaultPageFetcher(),
+        ai: DeepSeekClient? = null
     ) = withContext(Dispatchers.IO) {
         if (indices.isEmpty()) return@withContext
         if (source.type == SourceType.AUDIO) {
@@ -256,9 +275,10 @@ object SubscriptionPipeline {
                 }
             }
         } else {
-            // 详情页只抓一次：集数、海报与简介同源解析，随真实地址一起转正落库。
-            val page = runCatching { fetcher.fetch(detailUrl, source.referer.takeIf { it.isNotBlank() }) }.getOrNull()
-            val episodes = page?.let { EpisodeListParser.extract(it.body, it.url) }.orEmpty()
+            // 后台使用与选集面板同一套 AI 兜底，确保已识别的集数仍能解析到播放地址。
+            val fetched = fetchEpisodesWithFallback(detailUrl, dramaTitle, source, fetcher, ai)
+            val page = fetched.page
+            val episodes = fetched.episodes
             val poster = cover.ifBlank { page?.let { PosterFinder.find(it.body, it.url) }.orEmpty() }
             val blurb = page?.let { VodBlurbParser.extract(it.body) }.orEmpty()
             val byIndex = episodes.associateBy { it.index }
@@ -269,7 +289,9 @@ object SubscriptionPipeline {
                         semaphore.withPermit {
                             val placeholderId = resolvingPlaceholder(dramaTitle, source, detailUrl, index, cover).id
                             val episode = byIndex[index]
-                            val stream = episode?.let { resolveStream(it.url, fetcher) }
+                            val stream = episode?.let {
+                                resolveStreamForDownload(it.url, context, fetcher, source.referer.ifBlank { detailUrl })
+                            }
                             if (episode != null && stream != null) {
                                 OfflineDownloadManager.promoteResolved(
                                     context, placeholderId,
@@ -282,6 +304,25 @@ object SubscriptionPipeline {
                     }
                 }
             }
+        }
+    }
+
+    /** 实际下载与探测共用网页 → 流解析器，源码没命中时用内置 WebView 读取动态播放器。 */
+    private suspend fun resolveStreamForDownload(
+        episodeUrl: String,
+        context: Context,
+        fetcher: PageFetcher,
+        referer: String
+    ): NetworkStream? = withContext(Dispatchers.IO) {
+        val result = runCatching {
+            WebLinkResolver.resolve(episodeUrl, fetcher) { pageUrl ->
+                HiddenWebViewResolver(context.applicationContext).resolve(pageUrl)
+            }
+        }.getOrNull()
+        (result as? WebLinkResult.Success)?.stream?.let { stream ->
+            val hasReferer = stream.headers.keys.any { it.equals("Referer", ignoreCase = true) }
+            if (hasReferer || referer.isBlank()) stream
+            else stream.copy(headers = buildRequestHeaders(referer = referer, userAgent = DEFAULT_DESKTOP_UA, extra = stream.headers))
         }
     }
 }

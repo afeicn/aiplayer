@@ -70,7 +70,8 @@ object DeepSeekPrompt {
             "优先给页面里真实出现的搜索表单 action（通常在页头/页尾，播放页和详情页上也有）或站内链接规律；" +
             "若是苹果CMS/MacCMS 站点，常见形如 https://站点根/index.php/vod/search.html?wd={kw} 或 /vodsearch/{kw}----------.html；" +
             "若是帝国CMS，常见形如 /e/search/?keyboard={kw}。" +
-            "只输出 JSON 对象，形如 {\"items\":[{\"url\":\"绝对地址，必须含 {kw}\",\"keywordParam\":\"wd\"}]}，" +
+            "如果页面证据指向 JSON 搜索接口，可以给 POST 规则，并设置 jsonBody=true、keywordParam 与 staticParams；" +
+            "只输出 JSON 对象，形如 {\"items\":[{\"url\":\"绝对地址或含 {kw} 的模板\",\"method\":\"GET 或 POST\",\"keywordParam\":\"q\",\"jsonBody\":false,\"staticParams\":{}}]}，" +
             "url 必须属于该页面所在的站点（同一个域名），按最可能可用排序，最多 5 条，不要解释。" +
             "看不出搜索入口就输出 {\"items\":[]}。不要编造页面里没有依据的地址。"
 
@@ -140,18 +141,27 @@ object DeepSeekResponseParser {
         for (index in 0 until array.length()) {
             val obj = array.optJSONObject(index) ?: continue
             val template = normalizeTemplate(obj.optString("url"))
-            if (template.isBlank() || !template.contains("{kw}")) continue
+            if (template.isBlank()) continue
+            val method = if (obj.optString("method").equals("POST", ignoreCase = true)) SearchMethod.POST else SearchMethod.GET
+            if (method == SearchMethod.GET && !template.contains("{kw}") && !template.contains("{keyword}")) continue
             val abs = absolutize(template, base)
             if (abs.isBlank() || !sameHost(base, abs)) continue
             val keywordParam = obj.optString("keywordParam").trim().ifBlank { "kw" }
+            val jsonBody = obj.optBoolean("jsonBody", false)
+            val staticObject = obj.optJSONObject("staticParams")
+            val staticParams = if (staticObject == null) emptyMap() else buildMap {
+                staticObject.keys().forEach { key -> put(key, staticObject.optString(key)) }
+            }
             out.putIfAbsent(
-                abs,
+                "$abs|${method.name}|$jsonBody|$staticParams",
                 SearchRule(
                     kind = SearchRuleKind.CUSTOM,
-                    method = SearchMethod.GET,
+                    method = method,
                     urlTemplate = abs,
                     keywordParam = keywordParam,
-                    resultParser = "auto"
+                    staticParams = staticParams,
+                    resultParser = "auto",
+                    jsonBody = jsonBody
                 )
             )
         }

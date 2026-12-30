@@ -1109,10 +1109,17 @@ fun DownloadsScreen(
     downloads: List<OfflineDownload>,
     pendingRemoval: Set<String>,
     cacheSizeText: String,
+    // 总数拆出来的「下载 X · 播放缓存 Y」；空串时只显示总数。
+    cacheBreakdownText: String = "",
     onBack: () -> Unit,
     onSettings: () -> Unit,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
+    // 批量操作：作用于全部状态允许该动作的任务（目标筛选在 OfflineDownloadRules.batchTargets）。
+    onPauseAll: () -> Unit = {},
+    onResumeAll: () -> Unit = {},
+    onRetryAll: () -> Unit = {},
+    onDeleteAllFailed: () -> Unit = {},
     onRetry: (OfflineDownload) -> Unit,
     onDelete: (String) -> Unit,
     // 已完成任务点一下直接进播放页（队列取同剧已下载集，起点是这一集）。
@@ -1121,6 +1128,8 @@ fun DownloadsScreen(
     onDeleteSeries: (String, List<String>) -> Unit = { _, _ -> }
 ) {
     var filter by remember { mutableIntStateOf(0) }
+    // 「已完成」按剧折叠：记住被折起来的剧名，默认全部展开。
+    var collapsedSeries by remember { mutableStateOf(setOf<String>()) }
     val visibleAll = downloads.filterNot { it.item.id in pendingRemoval }
     val counts = listOf(
         visibleAll.count { it.state in ACTIVE_STATES },
@@ -1136,10 +1145,35 @@ fun DownloadsScreen(
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenHeader("下载管理", onSettings = onSettings, onBack = onBack)
+        val pauseTargets = visibleAll.count { OfflineAction.PAUSE in it.state.allowedActions() }
+        val resumeTargets = visibleAll.count { OfflineAction.RESUME in it.state.allowedActions() }
         Row(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("下载中", "已完成", "失败").forEachIndexed { index, label ->
                 FilterChip(selected = filter == index, onClick = { filter = index },
                     label = { Text("$label (${counts[index]})", fontSize = 12.sp) })
+            }
+        }
+        // 批量栏跟随当前 tab：下载中出暂停/开始，失败出重试；已完成不配批量（组头已有删整部）。
+        if (filter != 1) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                if (filter == 0) {
+                    TextButton(onClick = onPauseAll, enabled = pauseTargets > 0) {
+                        Text(if (pauseTargets > 0) "全部暂停 ($pauseTargets)" else "全部暂停", fontSize = 13.sp)
+                    }
+                    TextButton(onClick = onResumeAll, enabled = resumeTargets > 0) {
+                        Text(if (resumeTargets > 0) "全部开始 ($resumeTargets)" else "全部开始", fontSize = 13.sp)
+                    }
+                } else {
+                    TextButton(onClick = onRetryAll, enabled = counts[2] > 0) {
+                        Text(if (counts[2] > 0) "全部重试 (${counts[2]})" else "全部重试", fontSize = 13.sp)
+                    }
+                    // 破坏性动作放最右、用 error 色；确认弹窗在 MainActivity 的 pendingEpisodeDelete。
+                    TextButton(onClick = onDeleteAllFailed, enabled = counts[2] > 0) {
+                        Text(if (counts[2] > 0) "全部删除 (${counts[2]})" else "全部删除", fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
         }
         LazyColumn(
@@ -1154,23 +1188,23 @@ fun DownloadsScreen(
                 }
             }
             if (filter == 1) {
-                // 「已完成」按剧分组：组头一次删整部，逐行垃圾桶仍保留（只删单集走 5 秒撤销）。
+                // 「已完成」按剧一张卡：组头点击折叠/展开；展开时集目直接列在剧名下，不再一集一张卡。
+                // 组头垃圾桶删整部，逐行垃圾桶仍保留（只删单集走 5 秒撤销）。
                 OfflineLibrary.groupCompletedTasks(visible).forEach { (title, tasks) ->
                     item(key = "series-$title") {
-                        SeriesGroupHeader(
+                        // 组内按集号排（下载顺序进来的会乱序）；集号未知的 0 保持原相对顺序。
+                        SeriesCompletedCard(
                             title = title,
-                            label = "${tasks.size} 集 · " +
-                                OfflineDownloadRules.formatBytes(tasks.sumOf { OfflineSelectionRules.sizeBytes(it) }),
+                            tasks = tasks.sortedBy { it.item.episodeNumber },
+                            expanded = title !in collapsedSeries,
+                            onToggle = {
+                                collapsedSeries = if (title in collapsedSeries) collapsedSeries - title
+                                else collapsedSeries + title
+                            },
+                            onOpen = { task -> onOpen(task) },
+                            onDelete = { id -> onDelete(id) },
                             onDeleteSeries = { onDeleteSeries(title, tasks.map { it.item.id }) }
                         )
-                    }
-                    items(tasks, key = { it.item.id }) { task ->
-                        DownloadRow(task,
-                            onOpen = { onOpen(task) },
-                            onPause = { onPause(task.item.id) },
-                            onResume = { onResume(task.item.id) },
-                            onRetry = { onRetry(task) },
-                            onDelete = { onDelete(task.item.id) })
                     }
                 }
             } else {
@@ -1189,8 +1223,10 @@ fun DownloadsScreen(
                         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("缓存占用 $cacheSizeText", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "缓存占用 $cacheSizeText" +
+                                if (cacheBreakdownText.isNotBlank()) "（$cacheBreakdownText）" else "",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1198,23 +1234,70 @@ fun DownloadsScreen(
     }
 }
 
-/** 「已完成」按剧分组的组头：剧名 + 集数体积 + 一次删整部的垃圾桶。 */
+/**
+ * 「已完成」按剧一张卡：组头（折叠箭头 + 剧名 + 集数体积 + 删整部）点击折叠/展开；
+ * 展开时集目直接以列表排在剧名下（一行一集：播放 + 删除），不再一集一张卡。
+ */
 @Composable
-private fun SeriesGroupHeader(title: String, label: String, onDeleteSeries: () -> Unit) {
+private fun SeriesCompletedCard(
+    title: String,
+    tasks: List<OfflineDownload>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onOpen: (OfflineDownload) -> Unit,
+    onDelete: (String) -> Unit,
+    onDeleteSeries: () -> Unit
+) {
     val palette = MaterialTheme.colorScheme
-    Surface(color = palette.surfaceVariant, shape = cardShape) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(label, fontSize = 12.sp, color = palette.onSurfaceVariant)
+    Surface(color = palette.surface, shape = cardShape, tonalElevation = 2.dp) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().clickable { onToggle() }
+                    .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "折叠" else "展开",
+                    modifier = Modifier.size(22.dp), tint = palette.onSurfaceVariant
+                )
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${tasks.size} 集 · " +
+                            OfflineDownloadRules.formatBytes(tasks.sumOf { OfflineSelectionRules.sizeBytes(it) }),
+                        fontSize = 12.sp, color = palette.onSurfaceVariant)
+                }
+                IconButton(onClick = onDeleteSeries, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "删除整部",
+                        modifier = Modifier.size(18.dp), tint = palette.onSurfaceVariant)
+                }
             }
-            IconButton(onClick = onDeleteSeries, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = "删除整部",
-                    modifier = Modifier.size(18.dp), tint = palette.onSurfaceVariant)
+            if (expanded) {
+                tasks.forEach { task ->
+                    HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = palette.surfaceVariant)
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOpen(task) }
+                            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            OfflineLibrary.displayTitle(task.item.title, task.item.episodeName,
+                                task.item.episodeNumber, task.item.kind),
+                            Modifier.weight(1f), fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(onClick = { onOpen(task) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "播放",
+                                modifier = Modifier.size(18.dp), tint = palette.primary)
+                        }
+                        IconButton(onClick = { onDelete(task.item.id) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "删除本集",
+                                modifier = Modifier.size(18.dp), tint = palette.onSurfaceVariant)
+                        }
+                    }
+                }
             }
         }
     }
@@ -1253,8 +1336,17 @@ private fun LazyItemScope.DownloadRow(task: OfflineDownload, onOpen: () -> Unit,
                     val detail = buildString {
                         append(task.state.label)
                         if (task.failure != OfflineFailureReason.NONE) append(" · ${task.failure.label}")
-                        if (task.state == DownloadTaskState.DOWNLOADING && task.totalBytes > 0) {
-                            append(" · ${OfflineDownloadRules.formatBytes(task.downloadedBytes)} / ${OfflineDownloadRules.formatBytes(task.totalBytes)}")
+                        // 百分比直接写进文案：进度条只有视觉长度，读数字更直接。
+                        if ((task.state == DownloadTaskState.DOWNLOADING || task.state == DownloadTaskState.QUEUED) &&
+                            task.percent >= 0f
+                        ) {
+                            append(" · ${task.percent.toInt()}%")
+                        }
+                        // HLS 流常拿不到总大小（contentLength=UNSET）：已下载量与速度照显示，别整行空着。
+                        if (task.state == DownloadTaskState.DOWNLOADING) {
+                            append(" · ${OfflineDownloadRules.formatBytes(task.downloadedBytes)}")
+                            if (task.totalBytes > 0) append(" / ${OfflineDownloadRules.formatBytes(task.totalBytes)}")
+                            task.speedBytesPerSec?.let { append(" · ${OfflineDownloadRules.formatBytes(it)}/s") }
                         }
                     }
                     Text(detail, fontSize = 12.sp, color = stateColor)
@@ -1306,6 +1398,21 @@ private fun LazyItemScope.DownloadRow(task: OfflineDownload, onOpen: () -> Unit,
 
 // ==================== 设置（订阅源管理 + AI 智能解析） ====================
 
+/** 设置页分组标题：统一字号与间距，右侧可挂计数/说明。 */
+@Composable
+private fun SettingsSectionHeader(title: String, trailing: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Spacer(Modifier.weight(1f))
+        if (trailing != null) {
+            Text(trailing, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable
 fun SourcesScreen(
     state: SourcesUiState,
@@ -1317,6 +1424,8 @@ fun SourcesScreen(
     onAddPosterSource: (String) -> Boolean,
     onRemovePosterSource: (String) -> Unit,
     onSetPosterSourceEnabled: (String, Boolean) -> Unit,
+    onSetCatalogAutoSync: (Boolean) -> Unit,
+    onSyncCatalog: () -> Unit,
     onBack: () -> Unit,
     onAdd: () -> Unit,
     onToggle: (String, Boolean) -> Unit,
@@ -1327,10 +1436,15 @@ fun SourcesScreen(
     onRequestDeleteSelected: () -> Unit,
     onReprobe: (String) -> Unit,
     onSaveAi: (Boolean, String, String) -> Unit,
-    onDismissProbe: () -> Unit
+    onDismissProbe: () -> Unit,
+    // 播放缓存卡片：当前占用文案 + 清理动作（独立目录、LRU 2 GB，和下载缓存互不影响）。
+    playbackCacheText: String = "",
+    onClearPlaybackCache: () -> Unit = {},
+    // 防风控策略卡片：下载节奏档位 id（fast/standard/conservative）+ 切换动作。
+    downloadPaceId: String = "standard",
+    onDownloadPace: (String) -> Unit = {}
 ) {
-    var howToAddExpanded by remember { mutableStateOf(true) }
-    var moreSettingsExpanded by remember { mutableStateOf(false) }
+    var howToAddExpanded by remember { mutableStateOf(false) }
     val motionOn = rememberMotionEnabled()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenHeader("设置", onBack = if (state.managing) onExitManage else onBack)
@@ -1370,11 +1484,49 @@ fun SourcesScreen(
         ) {
             // 添加按钮和说明卡都进列表：整页一起滚，编辑 AI 卡时上方内容能被完全滚走。
             if (!state.managing) {
+                item { SettingsSectionHeader("订阅源") }
                 item { HowToAddCard(expanded = howToAddExpanded, onToggle = { howToAddExpanded = !howToAddExpanded }) }
                 item {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         // 半屏宽、居中的紫色主按钮，放在说明卡下方：先看懂怎么加，再按按钮。
                         PrimaryPill("添加订阅源", Icons.Default.Add, onAdd, Modifier.fillMaxWidth(0.5f))
+                    }
+                }
+                item {
+                    Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("成功源清单", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text("${state.catalogCount} 个已核验来源", fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("启动时自动同步", fontSize = 13.sp,
+                                    modifier = Modifier.weight(1f))
+                                Switch(checked = state.catalogAutoSync, onCheckedChange = onSetCatalogAutoSync,
+                                    modifier = Modifier.height(28.dp))
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    state.catalogSyncMessage ?: "清单更新后会在下次启动时同步。",
+                                    Modifier.weight(1f), fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                // 必须给固定宽度：PrimaryPill 内部 fillMaxWidth，
+                                // 不给宽度会把 weight(1f) 的说明文字挤成一列竖排（真机踩过）。
+                                PrimaryPill(
+                                    text = if (state.catalogSyncing) "同步中…" else "手动同步",
+                                    onClick = onSyncCatalog,
+                                    modifier = Modifier.width(112.dp),
+                                    enabled = !state.catalogSyncing
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1399,15 +1551,7 @@ fun SourcesScreen(
                 }
             }
             if (state.rows.isNotEmpty()) {
-                item {
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.Bottom) {
-                        Text("我的订阅源", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text("共 ${state.rows.size} 个站点", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                item { SettingsSectionHeader("我的订阅源", "共 ${state.rows.size} 个站点") }
             }
             items(state.rows, key = { it.source.id }) { row ->
                 SourceRow(row,
@@ -1418,42 +1562,40 @@ fun SourcesScreen(
                     onClickWhenManaging = { onToggleSelect(row.source.id) },
                     onReprobe = { onReprobe(row.source.id) })
             }
-            // 订阅源区到此结束：结束线 + 「更多设置」折叠入口，设置类卡片默认收起，点开才见。
+            // 下载区：防风控排最前，其余按「网络 → 命名 → 缓存」排；分组标题统一用 SettingsSectionHeader。
+            item { SettingsSectionHeader("下载") }
             item {
-                HorizontalDivider(Modifier.padding(top = 8.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant)
-            }
-            item {
-                val arrowRotation by animateFloatAsState(
-                    if (moreSettingsExpanded) 180f else 0f,
-                    motionTween(motionOn, Motion.ICON_STATE), label = "moreSettingsArrow"
-                )
-                Row(
-                    Modifier.fillMaxWidth().clip(cardShape)
-                        .clickable { moreSettingsExpanded = !moreSettingsExpanded }
-                        .padding(horizontal = 4.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("更多设置", fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                        modifier = Modifier.weight(1f))
-                    Text(if (moreSettingsExpanded) "收起" else "展开", fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Icon(Icons.Default.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.graphicsLayer { rotationZ = arrowRotation })
-                }
-            }
-            item {
-                // 展开/收起 240ms 高度动画，下方内容随之平滑移动，不跳位。
-                AnimatedVisibility(
-                    visible = moreSettingsExpanded,
-                    enter = expandVertically(motionTween(motionOn, Motion.EXPAND)) +
-                        fadeIn(tween(motionDuration(motionOn, Motion.EXPAND))),
-                    exit = shrinkVertically(motionTween(motionOn, Motion.EXPAND, Motion.EmphasizedAccelerate)) +
-                        fadeOut(tween(motionDuration(motionOn, Motion.EXPAND))),
-                    label = "moreSettings"
-                ) {
-                    // 设置卡片区从下载偏好开始，AI 智能解析在后，后续更多设置卡片依次排在这里。
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // 防风控策略：限制同时下载集数与按站点分片并发，避免高并发触发站点封 IP。
+                        Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("防风控策略", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(
+                                    "同时下载太多集、分片并发太猛容易被站点封 IP。这里限制并发和请求节奏；下载慢时换保守档更稳。",
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DownloadPace.entries.forEach { pace ->
+                                        FilterChip(
+                                            selected = downloadPaceId == pace.id,
+                                            onClick = { onDownloadPace(pace.id) },
+                                            label = { Text(pace.label, fontSize = 13.sp) }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    when (DownloadPace.fromId(downloadPaceId)) {
+                                        DownloadPace.FAST -> "不限同时下载集数，每站点最多 24 路分片，节奏最快、最容易被防护。"
+                                        DownloadPace.STANDARD -> "同时最多 2 集，每站点 6 路分片、请求间隔 0.12 秒。"
+                                        DownloadPace.CONSERVATIVE -> "同时只下 1 集，每站点 2 路分片、请求间隔 0.5 秒，最不容易触发防护。"
+                                    },
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1482,6 +1624,22 @@ fun SourcesScreen(
                                     modifier = Modifier.height(28.dp))
                             }
                         }
+                        Surface(color = MaterialTheme.colorScheme.surface, shape = cardShape, tonalElevation = 2.dp) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("播放缓存", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text("在线播放的分片单独存放，超过 2 GB 自动淘汰最久没看的。当前占用 ${playbackCacheText}。",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(onClick = onClearPlaybackCache) {
+                                    Text("清理播放缓存", fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        SettingsSectionHeader("解析与海报")
                         PosterSourceCard(
                             state.posterLookup, state.posterSources,
                             onSetEnabled = onSetPosterLookup, onAdd = onAddPosterSource,
@@ -1489,10 +1647,8 @@ fun SourcesScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         AiSettingsCard(state.ai, onSaveAi, listState)
-                        MiuiFocusDebugCard()
                     }
                 }
-            }
             item {
                 // 页脚：版本号取自安装包 versionName，版权署名固定；GitHub 图标跳开源仓库。
                 val context = LocalContext.current

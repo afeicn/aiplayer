@@ -2,16 +2,24 @@ package com.afeicn.aiplayer
 
 import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * 全局依赖容器：所有 Store / Engine 在这里按 applicationContext 建一次。
  * 不引 DI 框架，保持 v1 简单。
  */
 object AppContainer {
+    private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     lateinit var appContext: Context
         private set
 
     val sourceStore: OnlineSourceStore by lazy { OnlineSourceStore(appContext) }
+    val sourceCatalogSync: SourceCatalogSyncManager by lazy {
+        SourceCatalogSyncManager(appContext, sourceStore)
+    }
     val searchHistory: SearchHistoryStore by lazy { SearchHistoryStore(appContext) }
     val searchEngine: OnlineSearchEngine by lazy { OnlineSearchEngine(sourceStore) }
     val recommendationStore: RecommendationStore by lazy { RecommendationStore(appContext) }
@@ -35,7 +43,10 @@ object AppContainer {
         appContext = context.applicationContext
         // 初始化下载核心（SimpleCache + DownloadManager），杀进程后任务自动恢复。
         OfflineDownloadManager.ensureInitialized(appContext)
+        sourceCatalogSync.syncIfDue(startupScope)
     }
+
+    fun syncSourceCatalogIfDue() = sourceCatalogSync.syncIfDue(startupScope)
 
     /** 已开启且配了 Key 才返回客户端；否则 null（不调模型）。 */
     fun aiClientOrNull(): DeepSeekClient? =

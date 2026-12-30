@@ -66,6 +66,42 @@ class OnlineSourceStore(context: Context) : SourceRegistry {
         persist(list)
     }
 
+    /** Merge the checked catalog without replacing a user's enabled state or custom request headers. */
+    fun mergeCatalogSources(catalog: List<OnlineVideoSource>): Pair<Int, Int> {
+        val merged = sources().toMutableList()
+        var added = 0
+        var updated = 0
+        for (candidate in catalog) {
+            val idIndex = merged.indexOfFirst { it.id == candidate.id }
+            val hostIndex = if (idIndex >= 0) idIndex else {
+                val candidateHost = catalogHost(candidate.base)
+                merged.indexOfFirst { catalogHost(it.base) == candidateHost }
+            }
+            if (hostIndex < 0) {
+                merged += candidate
+                added++
+                continue
+            }
+
+            val current = merged[hostIndex]
+            val sameCatalogId = current.id == candidate.id
+            val refreshed = current.copy(
+                name = if (sameCatalogId) candidate.name else current.name,
+                base = if (sameCatalogId) candidate.base else current.base,
+                referer = current.referer.ifBlank { candidate.referer },
+                userAgent = current.userAgent.ifBlank { candidate.userAgent },
+                searchRule = candidate.searchRule ?: current.searchRule,
+                type = SourceType.VIDEO
+            )
+            if (refreshed != current) {
+                merged[hostIndex] = refreshed
+                updated++
+            }
+        }
+        persist(merged)
+        return added to updated
+    }
+
     fun delete(id: String) = persist(sources().filterNot { it.id == id })
 
     fun setEnabled(id: String, enabled: Boolean) =
@@ -137,6 +173,10 @@ class OnlineSourceStore(context: Context) : SourceRegistry {
         }
         prefs.edit().putString(KEY_SOURCES, array.toString()).apply()
     }
+
+    private fun catalogHost(base: String): String =
+        runCatching { URL(base).host.lowercase().removePrefix("www.") }
+            .getOrDefault(base.trim().lowercase().trimEnd('/'))
 
     // ---- 健康度 ----
 

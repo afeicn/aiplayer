@@ -9,6 +9,17 @@ import java.security.MessageDigest
  * 全部不碰 Android 框架（只引用 Media3 的 int 常量，编译期内联），方便纯 JVM 单测。
  */
 
+/** 下载节奏档位（设置页「下载节奏」）：集级并发上限、按站点的分片并发与请求间隙。 */
+enum class DownloadPace(val id: String, val label: String, val episodeCap: Int, val segmentsPerHost: Int, val requestGapMs: Long) {
+    FAST("fast", "快速", 0, 24, 0L),
+    STANDARD("standard", "标准", 2, 6, 120L),
+    CONSERVATIVE("conservative", "保守", 1, 2, 500L);
+
+    companion object {
+        fun fromId(id: String?): DownloadPace = entries.firstOrNull { it.id == id } ?: STANDARD
+    }
+}
+
 /** 下载任务的 UI 状态机（获取地址中/排队/下载中/暂停/完成/失败/删除）。 */
 enum class DownloadTaskState(val label: String) {
     RESOLVING("获取地址中"),
@@ -67,6 +78,13 @@ enum class OfflineFailureReason(val label: String) {
 enum class EnqueueResult { STARTED, DUPLICATE, NO_SPACE, INVALID_URL, WAITING_NETWORK }
 
 object OfflineDownloadRules {
+
+    /**
+     * 批量操作目标：挑出状态允许 [action] 的任务 id，保持列表顺序。
+     * 全部暂停 / 全部开始 / 全部重试共用这条筛选，界面不用各自记哪个状态允许哪个动作。
+     */
+    fun batchTargets(tasks: List<OfflineDownload>, action: OfflineAction): List<String> =
+        tasks.filter { action in it.state.allowedActions() }.map { it.item.id }
 
     /** 坏地址特征：反斜杠、空白、引号尖括号，或路径里又嵌了一个 scheme。 */
     private val URL_BAD_CHARS = Regex("""[\\\s"'<>]""")
@@ -130,6 +148,7 @@ object OfflineDownloadRules {
         Download.STATE_STOPPED -> when (stopReason) {
             STOP_REASON_WAITING_NETWORK -> DownloadTaskState.WAITING_NETWORK
             STOP_REASON_WAITING_WIFI -> DownloadTaskState.WAITING_WIFI
+            STOP_REASON_THROTTLED -> DownloadTaskState.QUEUED
             else -> DownloadTaskState.PAUSED
         }
         Download.STATE_COMPLETED -> DownloadTaskState.COMPLETED
@@ -154,12 +173,36 @@ object OfflineDownloadRules {
         else -> null
     }
 
+    /** 集级并发闸门的输入：一条活动下载任务的 (id, Media3 状态, 停因)。 */
+    data class ThrottleEntry(val id: String, val state: Int, val stopReason: Int)
+
+    /**
+     * 集级并发闸门计划：同时活跃（停因 NONE、状态排队/下载/重启）的任务不超过 [cap]。
+     * 超出的按输入顺序（FIFO，调用方按入队顺序传入）挂起为 [STOP_REASON_THROTTLED]；
+     * 有空位时按同样顺序放行排队任务。用户暂停、网络停因的任务不参与。
+     * cap <= 0 表示不限并发：只放行排队任务。返回 (要挂起的 id, 要放行的 id)。
+     */
+    fun throttlePlan(entries: List<ThrottleEntry>, cap: Int): Pair<List<String>, List<String>> {
+        val active = entries.filter {
+            it.stopReason == Download.STOP_REASON_NONE &&
+                (it.state == Download.STATE_QUEUED || it.state == Download.STATE_DOWNLOADING || it.state == Download.STATE_RESTARTING)
+        }
+        val queued = entries.filter { it.stopReason == STOP_REASON_THROTTLED }
+        if (cap <= 0) return Pair(emptyList(), queued.map { it.id })
+        val spare = cap - active.size
+        val toRelease = if (spare > 0) queued.take(spare).map { it.id } else emptyList()
+        val toThrottle = if (spare < 0) active.drop(cap).map { it.id } else emptyList()
+        return Pair(toThrottle, toRelease)
+    }
+
     /** 用户手动暂停（区别于网络闸门造成的等待）。 */
     const val STOP_REASON_PAUSED = 1
     /** 入队即被移动数据闸门拦下，等待网络（WiFi 或开启移动数据开关）。 */
     const val STOP_REASON_WAITING_NETWORK = 2
     /** 下载中切到移动数据被闸门暂停，等待 WiFi。 */
     const val STOP_REASON_WAITING_WIFI = 3
+    /** 集级并发闸门挂起：同时下载已达上限，排队等前面的完成（区别于用户手动暂停）。 */
+    const val STOP_REASON_THROTTLED = 4
 
     /**
      * 失败原因分类：遍历异常链，命中 HTTP 状态码（403/404/410）判「链接失效」，

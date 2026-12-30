@@ -18,6 +18,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URI
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
@@ -38,6 +39,8 @@ object HlsPlaylist {
     private val STREAM_INF = Regex("""#EXT-X-STREAM-INF:[^\n]*""")
     private val BANDWIDTH = Regex("""BANDWIDTH=(\d+)""")
     private val EXTINF_DURATION = Regex("""#EXTINF:\s*([\d.]+)""")
+    private val KEY_METHOD = Regex("""METHOD\s*=\s*([A-Za-z0-9-]+)""", RegexOption.IGNORE_CASE)
+    private val KEY_URI = Regex("URI\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
 
     fun isMaster(text: String): Boolean = text.lineSequence().any { it.trimStart().startsWith("#EXT-X-STREAM-INF") }
 
@@ -71,6 +74,28 @@ object HlsPlaylist {
 
     /** 分片：绝对地址 + EXTINF 时长（秒，缺失记 0），供并发下载与进度估算。 */
     data class Segment(val uri: String, val durationSec: Double)
+
+    /** HLS 加密密钥引用；METHOD=NONE 没有密钥 URI。 */
+    data class EncryptionKey(val method: String, val uri: String?)
+
+    /** 读取媒体列表中的 EXT-X-KEY 与 EXT-X-SESSION-KEY，URI 按播放列表地址补全。 */
+    fun encryptionKeys(text: String, baseUri: String): List<EncryptionKey> =
+        text.lineSequence()
+            .map(String::trim)
+            .filter { it.startsWith("#EXT-X-KEY:", true) || it.startsWith("#EXT-X-SESSION-KEY:", true) }
+            .mapNotNull { line ->
+                val attributes = line.substringAfter(':', "")
+                val method = KEY_METHOD.find(attributes)?.groupValues?.get(1)?.uppercase() ?: return@mapNotNull null
+                val ref = KEY_URI.find(attributes)?.groupValues?.get(1)
+                EncryptionKey(method, ref?.let { resolveUri(baseUri, it) })
+            }
+            .toList()
+
+    /** 需要联网缓存的密钥 URI（忽略 METHOD=NONE 与内联 data URI）。 */
+    fun keyUris(text: String, baseUri: String): List<String> = encryptionKeys(text, baseUri)
+        .filter { it.method != "NONE" }
+        .mapNotNull { it.uri?.takeIf { uri -> uri.startsWith("http://", true) || uri.startsWith("https://", true) } }
+        .distinct()
 
     /** 媒体列表的分片（含时长），相对 base 解析为绝对地址；EXTINF 与紧随的分片行配对。 */
     fun segments(text: String, baseUri: String): List<Segment> {
@@ -168,6 +193,8 @@ class ParallelHlsDownloader(
         // 两级播放列表先入缓存：离线播放（BLOCK_ON_CACHE）要能离线解析清单。
         cacheResource(masterUrl)
         if (variantUrl != masterUrl) cacheResource(variantUrl)
+        (HlsPlaylist.keyUris(masterText, masterUrl) + HlsPlaylist.keyUris(variantText, variantUrl))
+            .distinct().forEach(::cacheResource)
         if (canceled.get()) throw InterruptedException()
 
         val bandwidth = maxOf(HlsPlaylist.maxBandwidth(masterText), HlsPlaylist.variantBandwidth(variantText))
@@ -203,8 +230,9 @@ class ParallelHlsDownloader(
                 pool.execute {
                     while (!canceled.get() && firstError.get() == null) {
                         val segment = queue.poll() ?: break
+                        val host = Uri.parse(segment.uri).host.orEmpty()
                         val tookDegraded = try {
-                            SegmentThrottle.acquire()
+                            SegmentThrottle.acquire(host)
                         } catch (e: InterruptedException) {
                             canceled.set(true); break
                         }
@@ -220,7 +248,7 @@ class ParallelHlsDownloader(
                             }
                             reportProgress()
                         } finally {
-                            SegmentThrottle.release(tookDegraded)
+                            SegmentThrottle.release(host, tookDegraded)
                         }
                     }
                     // 收尾把剩余计数并入进度，避免少报。
@@ -256,16 +284,13 @@ class ParallelHlsDownloader(
         // 尽力从缓存里读回清单，把变体与分片键一并清掉；读不回（已离线/已删）只清主列表键。
         runCatching {
             val masterText = readTextFromCache(masterUrl) ?: return@runCatching
+            HlsPlaylist.keyUris(masterText, masterUrl).forEach(keys::add)
             val variantUrl = if (HlsPlaylist.isMaster(masterText)) {
-                HlsPlaylist.bestVariantUri(masterText, masterUrl)?.also {
-                    keys += it
-                    HlsPlaylist.segmentUris(readTextFromCache(it) ?: "", it).forEach(keys::add)
-                }
-            } else {
-                HlsPlaylist.segmentUris(masterText, masterUrl).forEach(keys::add)
-                null
-            }
-            variantUrl
+                (HlsPlaylist.bestVariantUri(masterText, masterUrl) ?: return@runCatching).also { keys += it }
+            } else masterUrl
+            val variantText = readTextFromCache(variantUrl) ?: return@runCatching
+            HlsPlaylist.keyUris(variantText, variantUrl).forEach(keys::add)
+            HlsPlaylist.segmentUris(variantText, variantUrl).forEach(keys::add)
         }
         keys.forEach { key -> runCatching { cache.removeResource(key) } }
     }
@@ -289,8 +314,9 @@ class ParallelHlsDownloader(
                 if (firstError.get() == null) firstError.compareAndSet(null, e)
                 return
             } catch (e: IOException) {
-                // 403 = 源站防护触发：全局并发降到 2，且本段退避更久再试。
-                val forbidden = e is HttpDataSource.InvalidResponseCodeException && e.responseCode == 403
+                // 403/429 = 源站防护触发：并发降到 2，且本段退避更久再试。
+                val forbidden = e is HttpDataSource.InvalidResponseCodeException &&
+                    (e.responseCode == 403 || e.responseCode == 429)
                 if (forbidden) SegmentThrottle.noteForbidden()
                 attempt++
                 if (attempt >= 3) {
@@ -390,43 +416,80 @@ class ParallelHlsDownloader(
     }
 }
 
-/** 全局分片并发闸门：所有下载任务合计的连接数上限，防止多任务同时 12 并发打爆 CDN/手机。 */
+/**
+ * 按站点的分片并发闸门：每个 host 独立计连接数，请求启动之间留最小间隙（带抖动）。
+ * 突发同 IP 高并发是 CDN 封 IP 的典型触发模式——按站点限流 + 错峰比全局一个数更贴近防护逻辑。
+ */
 internal object SegmentThrottle {
-    /** 实测单连接约 0.14 MB/s、16 连接约 2 MB/s 仍未饱和；24 为多任务共享上限。 */
+    /** 实测单连接约 0.14 MB/s、16 连接约 2 MB/s 仍未饱和；24 为「快速」档每站点上限。 */
     const val MAX_CONCURRENT_SEGMENTS = 24
 
-    private val permits = Semaphore(MAX_CONCURRENT_SEGMENTS)
+    @Volatile private var segmentsPerHost = MAX_CONCURRENT_SEGMENTS
+    @Volatile private var requestGapMs = 0L
 
-    /** 源站出现持续 403 后退化：全局并发压到 2（保守、单向，进程内不再回升）。 */
+    /** 源站出现持续 403/429 后退化：每站点并发压到 2（保守、单向，进程内不再回升）。 */
     private val degraded = AtomicBoolean(false)
-    private val degradedPermits = Semaphore(2)
+
+    private class HostGate(
+        val permits: Semaphore,
+        val degradedPermits: Semaphore = Semaphore(2),
+        var nextFreeMs: Long = 0L
+    )
+
+    private val gates = ConcurrentHashMap<String, HostGate>()
 
     /**
      * 实测该 CDN 防护是按 IP 概率/速率性的：偶发单个 403 靠分片级重试就能扛，
-     * 不该因此永久降并发；累计 [FORBIDDEN_DEGRADE_THRESHOLD] 次才触发全局退化。
+     * 不该因此永久降并发；累计 [FORBIDDEN_DEGRADE_THRESHOLD] 次才触发退化。
      */
     private const val FORBIDDEN_DEGRADE_THRESHOLD = 3
     private val forbiddenCount = AtomicInteger(0)
 
-    /** 记录一次 403；达到阈值即触发退化。 */
+    /** 记录一次 403/429；达到阈值即触发退化。 */
     fun noteForbidden() {
         if (forbiddenCount.incrementAndGet() >= FORBIDDEN_DEGRADE_THRESHOLD) degrade()
     }
 
-    /** 占用闸门；返回是否额外占用了退化闸门名额（release 需原样传回）。 */
+    /** 每次构造下载器前套用节奏档：新站点按新档建闸，已建闸的站点保持原并发到进程重启。 */
+    fun applyPolicy(pace: DownloadPace) {
+        segmentsPerHost = pace.segmentsPerHost.coerceAtLeast(1)
+        requestGapMs = pace.requestGapMs
+    }
+
+    /**
+     * 占用闸门：先给该站点预约一个请求启动位（间隙 + 抖动，错峰避免固定速率指纹），
+     * 再取并发名额；返回是否额外占用了退化名额（release 需原样传回）。
+     */
     @Throws(InterruptedException::class)
-    fun acquire(): Boolean {
-        permits.acquire()
+    fun acquire(host: String): Boolean {
+        val gate = gates.computeIfAbsent(host) { HostGate(Semaphore(segmentsPerHost)) }
+        val waitMs = reserveStart(gate)
+        if (waitMs > 0) Thread.sleep(waitMs)
+        gate.permits.acquire()
         if (degraded.get()) {
-            degradedPermits.acquire()
+            gate.degradedPermits.acquire()
             return true
         }
         return false
     }
 
-    fun release(tookDegradedPermit: Boolean) {
-        if (tookDegradedPermit) degradedPermits.release()
-        permits.release()
+    fun release(host: String, tookDegradedPermit: Boolean) {
+        val gate = gates[host] ?: return
+        if (tookDegradedPermit) gate.degradedPermits.release()
+        gate.permits.release()
+    }
+
+    /** 给该站点预约下一个请求启动时刻；返回本线程要等多久（0 = 立即）。 */
+    private fun reserveStart(gate: HostGate): Long {
+        val gap = requestGapMs
+        if (gap <= 0L) return 0L
+        synchronized(gate) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val jitter = java.util.concurrent.ThreadLocalRandom.current().nextLong(gap / 2 + 1)
+            val start = gate.nextFreeMs.coerceAtLeast(now)
+            gate.nextFreeMs = start + gap + jitter
+            return start - now
+        }
     }
 
     fun degrade() {

@@ -18,8 +18,10 @@ import androidx.media3.extractor.ExtractorsFactory
  * 包一层 [DefaultMediaSourceFactory]：
  *
  * 1. 给“带自定义请求头”的网络媒体条目注入 Referer / User-Agent（tag = [NetworkRequestHeaders]）。
- * 2. 网络条目统一走 [CacheDataSource]（命中离线缓存）：在线播放命中缓存不重复下载，
- *    离线播放（offlineOnly=true）用 FLAG_BLOCK_ON_CACHE 只读缓存，断网也能播、绝不回源网络。
+ * 2. 网络条目走 [CacheDataSource]，按条目路由到不同缓存：
+ *    离线播放（offlineOnly=true）读下载缓存 + FLAG_BLOCK_ON_CACHE，断网也能播、绝不回源网络；
+ *    在线播放读写独立的播放缓存（LRU 上限自动淘汰），不再往下载目录里塞分片。
+ *    （media3 1.11 的 CacheDataSource 只支持单缓存，所以按 offlineOnly 分流，不做双缓存读。）
  *
  * Media3 的 [MediaItem] 没有按条目携带 HTTP 请求头的字段，所以把 [NetworkRequestHeaders]
  * 挂在 `MediaItem.LocalConfiguration.tag` 上；没有 tag 的本地条目原样走底层工厂。
@@ -31,7 +33,8 @@ import androidx.media3.extractor.ExtractorsFactory
 class NetworkMediaSourceFactory(
     context: Context,
     private val extractorsFactory: ExtractorsFactory,
-    private val cache: Cache? = null
+    private val cache: Cache? = null,
+    private val playbackCache: Cache? = null
 ) : Factory {
     private val context = context.applicationContext
     private val base = DefaultMediaSourceFactory(context, extractorsFactory)
@@ -55,12 +58,14 @@ class NetworkMediaSourceFactory(
         val headers = tag?.headers.orEmpty()
         val offlineOnly = tag?.offlineOnly == true
 
+        // 离线条目读下载缓存；在线条目读写播放缓存（缺省时退回下载缓存，保持旧行为）。
+        val targetCache = if (offlineOnly) cache else playbackCache ?: cache
         val dataSourceFactory: androidx.media3.datasource.DataSource.Factory? = when {
-            cache != null && isNetwork -> {
+            targetCache != null && isNetwork -> {
                 val httpFactory = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
                 val upstream = DefaultDataSource.Factory(context, httpFactory)
                 CacheDataSource.Factory()
-                    .setCache(cache)
+                    .setCache(targetCache)
                     .setUpstreamDataSourceFactory(upstream)
                     .setFlags(OfflineDownloadRules.playbackCacheFlags(offlineOnly))
             }

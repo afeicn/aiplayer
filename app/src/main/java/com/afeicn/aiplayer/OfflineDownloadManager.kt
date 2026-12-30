@@ -13,6 +13,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.NoOpCacheEvictor
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.media3.exoplayer.offline.Download
@@ -63,6 +64,14 @@ object OfflineDownloadManager {
      */
     private val _cacheSizeText = MutableStateFlow("")
     val cacheSizeTextFlow: StateFlow<String> = _cacheSizeText.asStateFlow()
+
+    /**
+     * 缓存占用分解（下载页用）：目录总量里既有下载任务、也有在线播放顺手写入的分片
+     * （共用 SimpleCache + NoOpCacheEvictor，播放分片不自动清）。只报总数会误导，
+     * 这里拆成「下载 X · 播放缓存 Y」；首页仍用总数，不铺开这串。
+     */
+    private val _cacheBreakdownText = MutableStateFlow("")
+    val cacheBreakdownFlow: StateFlow<String> = _cacheBreakdownText.asStateFlow()
     private var cacheSpaceJob: Job? = null
     private var cacheSpaceComputedAt = 0L
     private var cacheRefreshAfterRemoveJob: Job? = null
@@ -111,12 +120,19 @@ object OfflineDownloadManager {
     /** 删除后补算缓存占用的延时：Media3 删文件是异步的，等它落地再统计。 */
     const val CACHE_REFRESH_AFTER_REMOVE_MS = 1_000L
 
+    /** 播放缓存上限：在线播放分片写独立目录，超过这个量 LRU 淘汰最久没碰的。 */
+    const val PLAYBACK_CACHE_LIMIT_BYTES = 2L shl 30
+
+    private var playbackCache: SimpleCache? = null
+    private var cacheDatabase: StandaloneDatabaseProvider? = null
+
     @Synchronized
     fun ensureInitialized(context: Context): DownloadManager {
         manager?.let { return it }
         val ctx = context.applicationContext
         appContext = ctx
         val database = StandaloneDatabaseProvider(ctx)
+        cacheDatabase = database
         val cacheDir = File(ctx.filesDir, "downloads")
         val simpleCache = SimpleCache(cacheDir, NoOpCacheEvictor(), database)
         cache = simpleCache
@@ -185,6 +201,37 @@ object OfflineDownloadManager {
         ensureInitialized(context)
         return cache
     }
+
+    /**
+     * 播放专用缓存：在线播放的分片写 `files/playback_cache` 独立目录，
+     * 超过 [PLAYBACK_CACHE_LIMIT_BYTES] 由 LRU 淘汰最久没碰的。
+     * 和下载目录分开是因为下载缓存绝不能被自动淘汰（那边用 NoOpCacheEvictor），
+     * 而播放分片不设上限就会无限涨（旧版共用目录实测涨到 60 GB）。
+     */
+    @Synchronized
+    fun playbackCache(context: Context): Cache? {
+        playbackCache?.let { return it }
+        val ctx = context.applicationContext
+        appContext = ctx
+        val dir = File(ctx.filesDir, "playback_cache")
+        val database = cacheDatabase ?: StandaloneDatabaseProvider(ctx).also { cacheDatabase = it }
+        return runCatching {
+            SimpleCache(dir, LeastRecentlyUsedCacheEvictor(PLAYBACK_CACHE_LIMIT_BYTES), database)
+        }.getOrNull()?.also { playbackCache = it }
+    }
+
+    /**
+     * 清理播放缓存：逐键 removeResource（正被播放占用的 span 释放后才删文件，播放中调用安全）。
+     * 会碰缓存库，调用方放后台线程。
+     */
+    fun clearPlaybackCache(context: Context) {
+        val target = playbackCache(context) ?: return
+        runCatching { target.getKeys().forEach { target.removeResource(it) } }
+    }
+
+    /** 播放缓存当前占用（字节）；缓存不可用时 -1。getCacheSpace 是内存计数，不扫盘。 */
+    fun playbackCacheBytes(context: Context): Long =
+        runCatching { playbackCache(context)?.getCacheSpace() ?: -1L }.getOrDefault(-1L)
 
     fun manager(context: Context): DownloadManager = ensureInitialized(context)
 
@@ -660,10 +707,14 @@ object OfflineDownloadManager {
         }
         cacheSpaceComputedAt = now
         cacheSpaceJob = scope.launch {
-            val text = withContext(Dispatchers.IO) {
-                OfflineDownloadRules.formatBytes(cacheSpaceBytes(context))
+            // 下载占用按任务快照算（Media3 报的字节数），播放缓存 = 目录总量 - 下载占用。
+            val snapshot = downloads.value
+            val (total, downloadBytes) = withContext(Dispatchers.IO) {
+                cacheSpaceBytes(context) to snapshot.sumOf { OfflineSelectionRules.sizeBytes(it) }
             }
-            _cacheSizeText.value = text
+            _cacheSizeText.value = OfflineDownloadRules.formatBytes(total)
+            _cacheBreakdownText.value = "下载 ${OfflineDownloadRules.formatBytes(downloadBytes)} · 播放缓存 " +
+                OfflineDownloadRules.formatBytes((total - downloadBytes).coerceAtLeast(0L))
         }
     }
 
@@ -722,6 +773,38 @@ object OfflineDownloadManager {
     }
 
     /**
+     * 集级并发闸门：同时下载不超过当前节奏档的 episodeCap，多出来的挂起排队。
+     * FIFO 按本地库插入顺序；用户暂停、网络停因的任务不受影响。
+     */
+    private fun applyThrottleGate() {
+        val dm = manager ?: return
+        val pace = DownloadPace.fromId(prefs?.downloadPace())
+        val rank = store?.items()?.mapIndexed { i, item -> item.id to i }?.toMap().orEmpty()
+        val entries = dm.currentDownloads
+            .filter { it.state != Download.STATE_REMOVING }
+            .map { OfflineDownloadRules.ThrottleEntry(it.request.id, it.state, it.stopReason) }
+            .sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+        val (toThrottle, toRelease) = OfflineDownloadRules.throttlePlan(entries, pace.episodeCap)
+        android.util.Log.d(
+            "ThrottleGate",
+            "cap=${pace.episodeCap} entries=${entries.map { "${it.state}/${it.stopReason}" }} " +
+                "throttle=${toThrottle.size} release=${toRelease.size}"
+        )
+        if (toThrottle.isEmpty() && toRelease.isEmpty()) return
+        val allowed = DownloadNetworkGate.isAllowed(NetworkStatusMonitor.currentKind(), prefs?.allowMobileData() ?: false)
+        val releaseReason = if (allowed) Download.STOP_REASON_NONE else OfflineDownloadRules.STOP_REASON_WAITING_NETWORK
+        toThrottle.forEach { dm.setStopReason(it, OfflineDownloadRules.STOP_REASON_THROTTLED) }
+        toRelease.forEach { dm.setStopReason(it, releaseReason) }
+    }
+
+    /** 节奏档变更后立即重估：分片节奏套新档，集级闸门重新排队/放行。 */
+    fun onPaceChanged() {
+        SegmentThrottle.applyPolicy(DownloadPace.fromId(prefs?.downloadPace()))
+        applyThrottleGate()
+        refresh()
+    }
+
+    /**
      * 回到前台时补一次网络重估：厂家省电策略下默认网络回调可能延迟或漏发，
      * 用户从后台切回来时按当前网络立即恢复/暂停等待中的任务。
      */
@@ -736,6 +819,8 @@ object OfflineDownloadManager {
     private fun doRefresh() {
         val dm = manager ?: return
         val localStore = store ?: return
+        // 先过集级闸门再算展示：有任务完成/移除时，排队中的下一条会被放行。
+        applyThrottleGate()
         val items = localStore.items().associateBy { it.id }
         // 活动任务（排队/下载/暂停/重启）在 currentDownloads 里；完成/失败是终态，需单独从索引读。
         val active = dm.currentDownloads.filter { it.state != Download.STATE_REMOVING }
@@ -771,7 +856,8 @@ object OfflineDownloadManager {
                     ?.let { OfflineDownloadRules.classifyFailure(it) }
                     ?: if (download.state == Download.STATE_FAILED) OfflineFailureReason.UNKNOWN
                     else OfflineFailureReason.NONE,
-                completedAt = download.updateTimeMs
+                completedAt = download.updateTimeMs,
+                speedBytesPerSec = speedTracker.speedOf(download.request.id)
             )
         }
         // 「获取地址中 / 获取地址失败」的占位任务没有 Media3 记录，靠 [OfflineStore] 里的
@@ -874,6 +960,7 @@ class OfflineDownloaderFactory(
             request.uri.toString().substringBefore('?').endsWith(".m3u")
         return if (isHls) {
             // 官方 HlsDownloader 单连接逐片串行，这类 CDN 按连接限速会慢一个数量级；换并发分片下载器。
+            SegmentThrottle.applyPolicy(DownloadPace.fromId(DownloadPreferences(context).downloadPace()))
             ParallelHlsDownloader(request, cache, upstream)
         } else {
             ProgressiveDownloader(mediaItem, cacheFactory)

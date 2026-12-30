@@ -131,6 +131,38 @@ class OfflineDownloadRulesTest {
         )
     }
 
+    // ==================== 批量操作目标筛选 ====================
+
+    private fun batchTask(id: String, state: DownloadTaskState) = OfflineDownload(
+        item = OfflineItem(id = id, title = "把黑夜点燃", url = "https://cdn.example/x.m3u8"),
+        state = state, downloadedBytes = 0, totalBytes = 0, percent = 0f,
+        failure = OfflineFailureReason.NONE
+    )
+
+    @Test
+    fun batchTargetsSelectIdsByAllowedAction() {
+        val tasks = listOf(
+            batchTask("resolving", DownloadTaskState.RESOLVING),
+            batchTask("queued", DownloadTaskState.QUEUED),
+            batchTask("downloading", DownloadTaskState.DOWNLOADING),
+            batchTask("paused", DownloadTaskState.PAUSED),
+            batchTask("waiting-net", DownloadTaskState.WAITING_NETWORK),
+            batchTask("completed", DownloadTaskState.COMPLETED),
+            batchTask("failed", DownloadTaskState.FAILED)
+        )
+        // 全部暂停只碰排队/下载中；获取地址中的占位任务不可暂停。
+        assertEquals(listOf("queued", "downloading"),
+            OfflineDownloadRules.batchTargets(tasks, OfflineAction.PAUSE))
+        // 全部开始碰已暂停/等待网络；已完成、失败不在其中（失败走重试）。
+        assertEquals(listOf("paused", "waiting-net"),
+            OfflineDownloadRules.batchTargets(tasks, OfflineAction.RESUME))
+        // 全部重试只碰失败。
+        assertEquals(listOf("failed"),
+            OfflineDownloadRules.batchTargets(tasks, OfflineAction.RETRY))
+        assertEquals(emptyList<String>(),
+            OfflineDownloadRules.batchTargets(emptyList(), OfflineAction.PAUSE))
+    }
+
     // ==================== 网络闸门自动暂停/恢复 ====================
 
     @Test
@@ -486,5 +518,60 @@ class OfflineDownloadRulesTest {
         assertEquals(3, OfflineDownloadRules.episodeIndexOf(base.copy(episodeName = "第3集")))
         assertEquals(7, OfflineDownloadRules.episodeIndexOf(base.copy(title = "某剧 第7集")))
         assertEquals(0, OfflineDownloadRules.episodeIndexOf(base))
+    }
+
+    @Test
+    fun throttlePlanThrottlesNewestBeyondCap() {
+        val entries = listOf(
+            OfflineDownloadRules.ThrottleEntry("a", Download.STATE_DOWNLOADING, Download.STOP_REASON_NONE),
+            OfflineDownloadRules.ThrottleEntry("b", Download.STATE_QUEUED, Download.STOP_REASON_NONE),
+            OfflineDownloadRules.ThrottleEntry("c", Download.STATE_QUEUED, Download.STOP_REASON_NONE)
+        )
+        val (toThrottle, toRelease) = OfflineDownloadRules.throttlePlan(entries, 2)
+        assertEquals(listOf("c"), toThrottle)
+        assertTrue(toRelease.isEmpty())
+    }
+
+    @Test
+    fun throttlePlanReleasesQueuedIntoFreeSlotsInOrder() {
+        val entries = listOf(
+            OfflineDownloadRules.ThrottleEntry("a", Download.STATE_DOWNLOADING, Download.STOP_REASON_NONE),
+            OfflineDownloadRules.ThrottleEntry("b", Download.STATE_STOPPED, OfflineDownloadRules.STOP_REASON_THROTTLED),
+            OfflineDownloadRules.ThrottleEntry("c", Download.STATE_STOPPED, OfflineDownloadRules.STOP_REASON_THROTTLED)
+        )
+        val (toThrottle, toRelease) = OfflineDownloadRules.throttlePlan(entries, 2)
+        assertTrue(toThrottle.isEmpty())
+        assertEquals(listOf("b"), toRelease)
+    }
+
+    @Test
+    fun throttlePlanLeavesPausedAndNetworkStoppedAlone() {
+        val entries = listOf(
+            OfflineDownloadRules.ThrottleEntry("a", Download.STATE_STOPPED, OfflineDownloadRules.STOP_REASON_PAUSED),
+            OfflineDownloadRules.ThrottleEntry("b", Download.STATE_STOPPED, OfflineDownloadRules.STOP_REASON_WAITING_NETWORK),
+            OfflineDownloadRules.ThrottleEntry("c", Download.STATE_DOWNLOADING, Download.STOP_REASON_NONE)
+        )
+        val (toThrottle, toRelease) = OfflineDownloadRules.throttlePlan(entries, 1)
+        assertTrue(toThrottle.isEmpty())
+        assertTrue(toRelease.isEmpty())
+    }
+
+    @Test
+    fun throttlePlanUnlimitedCapReleasesAllQueued() {
+        val entries = listOf(
+            OfflineDownloadRules.ThrottleEntry("a", Download.STATE_STOPPED, OfflineDownloadRules.STOP_REASON_THROTTLED),
+            OfflineDownloadRules.ThrottleEntry("b", Download.STATE_STOPPED, OfflineDownloadRules.STOP_REASON_THROTTLED)
+        )
+        val (toThrottle, toRelease) = OfflineDownloadRules.throttlePlan(entries, 0)
+        assertTrue(toThrottle.isEmpty())
+        assertEquals(listOf("a", "b"), toRelease)
+    }
+
+    @Test
+    fun downloadPaceFromIdFallsBackToStandard() {
+        assertEquals(DownloadPace.STANDARD, DownloadPace.fromId(null))
+        assertEquals(DownloadPace.STANDARD, DownloadPace.fromId("bogus"))
+        assertEquals(DownloadPace.FAST, DownloadPace.fromId("fast"))
+        assertEquals(DownloadPace.CONSERVATIVE, DownloadPace.fromId("conservative"))
     }
 }

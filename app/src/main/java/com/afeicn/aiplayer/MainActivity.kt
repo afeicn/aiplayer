@@ -231,8 +231,11 @@ private fun PlayerApp(activity: MainActivity) {
     val downloads by downloadsVm.downloads.collectAsStateWithLifecycle()
     val pendingRemoval by downloadsVm.pendingRemoval.collectAsStateWithLifecycle()
     val downloadsCacheSizeText by downloadsVm.cacheSizeText.collectAsStateWithLifecycle()
+    val downloadsCacheBreakdown by downloadsVm.cacheBreakdownText.collectAsStateWithLifecycle()
+    val playbackCacheText by downloadsVm.playbackCacheText.collectAsStateWithLifecycle()
     val allowMobileData by downloadsVm.allowMobileData.collectAsStateWithLifecycle()
     val tidyNaming by downloadsVm.tidyNaming.collectAsStateWithLifecycle()
+    val downloadPaceId by downloadsVm.downloadPace.collectAsStateWithLifecycle()
     val sourcesState by sourcesVm.state.collectAsStateWithLifecycle()
     val sheetState by sheetVm.state.collectAsStateWithLifecycle()
     val playerCursor by playerVm.cursor.collectAsStateWithLifecycle()
@@ -296,9 +299,10 @@ private fun PlayerApp(activity: MainActivity) {
     LaunchedEffect(sheetTarget, downloads) {
         if (sheetTarget != null) sheetVm.refreshStatuses(sheetState.title)
     }
-    // 进发现页时预取推荐流，首屏不至于空着。
+    // 进发现页时预取推荐流，首屏不至于空着；进设置页刷一次播放缓存占用。
     LaunchedEffect(page) {
         if (page == Page.DISCOVER) searchVm.loadRecommendations()
+        if (page == Page.SOURCES) downloadsVm.refreshPlaybackCacheSize()
     }
 
     fun openDetails(target: DetailTarget) {
@@ -688,10 +692,22 @@ private fun PlayerApp(activity: MainActivity) {
                 downloads = downloads,
                 pendingRemoval = pendingRemoval,
                 cacheSizeText = downloadsCacheSizeText,
+                cacheBreakdownText = downloadsCacheBreakdown,
                 onBack = ::goBack,
                 onSettings = { page = Page.SOURCES },
                 onPause = { downloadsVm.pause(it) },
                 onResume = { downloadsVm.resume(it) },
+                onPauseAll = { downloadsVm.pauseAll() },
+                onResumeAll = { downloadsVm.resumeAll() },
+                onRetryAll = { downloadsVm.retryAll() },
+                // 全部删除失败任务：复用删整部那套确认弹窗，确认后 removeBatch 立即删。
+                onDeleteAllFailed = {
+                    val failed = downloads.filter {
+                        it.state == DownloadTaskState.FAILED && it.item.id !in pendingRemoval
+                    }
+                    pendingEpisodeDelete = failed.map { it.item.id } to
+                        OfflineDownloadRules.formatBytes(failed.sumOf { OfflineSelectionRules.sizeBytes(it) })
+                },
                 onRetry = { downloadsVm.retry(it) },
                 onDelete = { downloadsVm.remove(it) },
                 // 点已完成任务：队列取同剧全部已下载集，从这一集起播；起播会顺带记下「上次看到第几集」。
@@ -717,6 +733,8 @@ private fun PlayerApp(activity: MainActivity) {
                 onAddPosterSource = { sourcesVm.addPosterSource(it) },
                 onRemovePosterSource = { sourcesVm.removePosterSource(it) },
                 onSetPosterSourceEnabled = { id, on -> sourcesVm.setPosterSourceEnabled(id, on) },
+                onSetCatalogAutoSync = { sourcesVm.setCatalogAutoSync(it) },
+                onSyncCatalog = { sourcesVm.syncSourceCatalog() },
                 onBack = ::goBack,
                 onAdd = { showAddSource = true },
                 onToggle = { id, enabled -> sourcesVm.setEnabled(id, enabled) },
@@ -727,7 +745,17 @@ private fun PlayerApp(activity: MainActivity) {
                 onRequestDeleteSelected = { pendingSourceDeleteConfirm = true },
                 onReprobe = { id -> sourcesVm.reprobe(id) },
                 onSaveAi = { enabled, key, model -> sourcesVm.saveAiSettings(enabled, key, model) },
-                onDismissProbe = { sourcesVm.dismissProbe() }
+                onDismissProbe = { sourcesVm.dismissProbe() },
+                playbackCacheText = playbackCacheText,
+                onClearPlaybackCache = {
+                    downloadsVm.clearPlaybackCache()
+                    scope.launch { snackbar.showSnackbar("播放缓存已清理") }
+                },
+                downloadPaceId = downloadPaceId,
+                onDownloadPace = { paceId ->
+                    downloadsVm.setDownloadPace(paceId)
+                    scope.launch { snackbar.showSnackbar("防风控策略已切换为${DownloadPace.fromId(paceId).label}") }
+                }
             )
             Page.PLAYER -> {
                 val entry = playerCursor.currentEntry

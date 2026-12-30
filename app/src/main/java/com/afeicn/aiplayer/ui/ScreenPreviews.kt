@@ -223,6 +223,7 @@ fun SourcesScreenPreview() {
             tidyNaming = true, onSetTidyNaming = {},
             onSetPosterLookup = {}, onAddPosterSource = { true },
             onRemovePosterSource = {}, onSetPosterSourceEnabled = { _, _ -> },
+            onSetCatalogAutoSync = {}, onSyncCatalog = {},
             onBack = {}, onAdd = {}, onToggle = { _, _ -> },
             onLongPressRow = {}, onToggleSelect = {}, onToggleSelectAll = {},
             onExitManage = {}, onRequestDeleteSelected = {},

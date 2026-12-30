@@ -106,7 +106,9 @@ data class OfflineDownload(
     val percent: Float,
     val failure: OfflineFailureReason,
     /** 下载最后更新时间（已完成任务约等于完成时间；Media3 Download.updateTimeMs）。 */
-    val completedAt: Long = 0L
+    val completedAt: Long = 0L,
+    /** 相邻两次刷新的差分速度（字节/秒）；非活动任务为 null。 */
+    val speedBytesPerSec: Long? = null
 )
 
 /** 元数据持久化（SharedPreferences + JSON），与 DownloadManager 的 SQLite 索引互补。 */

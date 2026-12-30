@@ -24,7 +24,8 @@ data class SearchHttpRequest(
     val method: String,
     val url: String,
     val body: String = "",
-    val referer: String = ""
+    val referer: String = "",
+    val contentType: String = "application/x-www-form-urlencoded"
 )
 
 data class SearchHttpResponse(
@@ -90,12 +91,16 @@ class HttpSearchTransport(
                 DEFAULT_DESKTOP_UA
             }
             connection.setRequestProperty("User-Agent", userAgent)
-            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            connection.setRequestProperty(
+                "Accept",
+                if (request.contentType.contains("application/json", ignoreCase = true)) "application/json, */*"
+                else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            )
             if (request.referer.isNotBlank()) connection.setRequestProperty("Referer", request.referer)
             if (cookie != null) connection.setRequestProperty("Cookie", cookie)
             if (request.method.equals("POST", ignoreCase = true)) {
                 connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                connection.setRequestProperty("Content-Type", request.contentType)
                 connection.outputStream.use { it.write(request.body.toByteArray(Charsets.UTF_8)) }
             }
             val code = connection.responseCode
@@ -198,6 +203,7 @@ object SourceProber {
     private const val MAX_PAGE_REDIRECTS = 3
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     private val CLOUDFLARE_MARKERS = listOf("Cloudflare", "Attention Required", "cf-error", "cf-wrapper")
+    private val FALLBACK_PROBE_KEYWORDS = listOf("三体")
     private val DETAIL_PATH_MARKERS = listOf("/detail/", "/voddetail/", "/vod/detail/", "/index.php/vod/detail/")
     private val DETAIL_FILE = Regex("""/(?:\d+/)?\d+\.html$""")
     /** 搜索 302 到详情页但正文不含关键词：这个站基本没有关键词搜索，文案要说到点上。 */
@@ -233,20 +239,27 @@ object SourceProber {
             val homepage = pages.byBase[effective].orEmpty().ifBlank { pages.byBase[base].orEmpty() }
             val rules = SearchRuleDetector.candidateRules(effective, homepage)
             for (rule in rules) {
-                onEvent?.invoke(ProbeEvent("试搜 ${rule.summary}…", ProbeStepStatus.RUNNING))
-                val attempt = attemptRule(rule, effective, keyword, transport)
-                if (attempt.success) {
-                    onEvent?.invoke(ProbeEvent("命中 ${attempt.items.size} 条，用时 ${attempt.latencyMs}ms", ProbeStepStatus.OK))
-                    return SourceProbeOutcome(source, true, rule, attempt.latencyMs, attempt.items.size,
-                        attempt.items, pages = pages)
+                val keywords = (listOf(keyword) + fallbackProbeKeywords(effective)).distinct()
+                for ((keywordIndex, candidateKeyword) in keywords.withIndex()) {
+                    onEvent?.invoke(ProbeEvent(
+                        if (keywordIndex == 0) "试搜 ${rule.summary}…" else "换关键词「$candidateKeyword」再试…",
+                        ProbeStepStatus.RUNNING
+                    ))
+                    val attempt = attemptRule(rule, effective, candidateKeyword, transport)
+                    if (attempt.success) {
+                        onEvent?.invoke(ProbeEvent("用「$candidateKeyword」命中 ${attempt.items.size} 条，用时 ${attempt.latencyMs}ms", ProbeStepStatus.OK))
+                        return SourceProbeOutcome(source, true, rule, attempt.latencyMs, attempt.items.size,
+                            attempt.items, pages = pages)
+                    }
+                    onEvent?.invoke(ProbeEvent(attempt.error ?: NO_ENTRY, ProbeStepStatus.FAIL))
+                    val failure = attempt.error ?: NO_ENTRY
+                    // 后面那些标准预估路径几乎都是 404；真正说得清问题的（被 Cloudflare 拦、搜索直接跳详情页）要留下。
+                    if (informativeError == null && isInformativeFailure(failure)) informativeError = failure
+                    lastError = failure
+                    if (attempt.body.isNotBlank()) lastBody = attempt.body
+                    // 404、403、超时说明入口候选有问题，换关键词没有意义；只对 HTTP 200 的空结果页换词。
+                    if (attempt.httpStatus !in 200..299 || failure == DETAIL_REDIRECT_NO_KEYWORD) break
                 }
-                onEvent?.invoke(ProbeEvent(attempt.error ?: NO_ENTRY, ProbeStepStatus.FAIL))
-                val failure = attempt.error ?: NO_ENTRY
-                // 后面那些标准预估路径几乎都是 404；真正说得清问题的（被 Cloudflare 拦、搜索直接跳详情页）要留下，
-                // 否则用户只能看到一句「搜索入口不存在（HTTP 404）」，看不出站的真实行为。
-                if (informativeError == null && isInformativeFailure(failure)) informativeError = failure
-                lastError = failure
-                if (attempt.body.isNotBlank()) lastBody = attempt.body
             }
         }
         return SourceProbeOutcome(source, false, error = informativeError ?: lastError, lastBody = lastBody, pages = pages)
@@ -289,20 +302,32 @@ object SourceProber {
         onEvent?.invoke(ProbeEvent("DeepSeek 提了 ${candidates.size} 个候选入口", ProbeStepStatus.OK))
         var lastError = AI_NO_RULE
         for (rule in candidates) {
-            onEvent?.invoke(ProbeEvent("实测 ${rule.summary}…", ProbeStepStatus.RUNNING))
-            val attempt = attemptRule(rule, siteBase, keyword, transport)
-            if (attempt.success) {
-                onEvent?.invoke(ProbeEvent("命中 ${attempt.items.size} 条，用时 ${attempt.latencyMs}ms", ProbeStepStatus.OK))
-                return SourceProbeOutcome(
-                    source = source, success = true, rule = rule,
-                    latencyMs = attempt.latencyMs, itemCount = attempt.items.size, items = attempt.items,
-                    aiAssisted = true, pages = deterministic.pages
-                )
+            val keywords = (listOf(keyword) + fallbackProbeKeywords(siteBase)).distinct()
+            for ((keywordIndex, candidateKeyword) in keywords.withIndex()) {
+                onEvent?.invoke(ProbeEvent(
+                    if (keywordIndex == 0) "实测 ${rule.summary}…" else "换关键词「$candidateKeyword」再试…",
+                    ProbeStepStatus.RUNNING
+                ))
+                val attempt = attemptRule(rule, siteBase, candidateKeyword, transport)
+                if (attempt.success) {
+                    onEvent?.invoke(ProbeEvent("用「$candidateKeyword」命中 ${attempt.items.size} 条，用时 ${attempt.latencyMs}ms", ProbeStepStatus.OK))
+                    return SourceProbeOutcome(
+                        source = source, success = true, rule = rule,
+                        latencyMs = attempt.latencyMs, itemCount = attempt.items.size, items = attempt.items,
+                        aiAssisted = true, pages = deterministic.pages
+                    )
+                }
+                onEvent?.invoke(ProbeEvent(attempt.error ?: AI_NO_RULE, ProbeStepStatus.FAIL))
+                lastError = attempt.error ?: AI_NO_RULE
+                if (attempt.httpStatus !in 200..299 || lastError == DETAIL_REDIRECT_NO_KEYWORD) break
             }
-            onEvent?.invoke(ProbeEvent(attempt.error ?: AI_NO_RULE, ProbeStepStatus.FAIL))
-            lastError = attempt.error ?: AI_NO_RULE
         }
         return deterministic.copy(error = "AI 提的搜索入口实测都没返回结果（$lastError）")
+    }
+
+    private fun fallbackProbeKeywords(baseUrl: String): List<String> = buildList {
+        if (KubbVideoAdapter.supports(baseUrl)) add(KubbVideoAdapter.PROBE_KEYWORD)
+        addAll(FALLBACK_PROBE_KEYWORDS)
     }
 
     /** 抓探测要用的页面：每个候选 base 的目录页 + 用户粘的那一页。抓不到的页不进结果。 */
@@ -367,7 +392,10 @@ object SourceProber {
     fun attemptRule(rule: SearchRule, baseUrl: String, keyword: String, transport: SearchTransport): SearchAttempt {
         val start = System.currentTimeMillis()
         val requestedUrl = if (rule.method == SearchMethod.POST) {
-            SearchRuleDetector.resolve(baseUrl, rule.urlTemplate)
+            SearchRuleDetector.resolve(
+                baseUrl,
+                SearchRuleDetector.substituteTemplate(rule.urlTemplate, baseUrl, keyword)
+            )
         } else {
             SearchRuleDetector.buildGetUrl(rule, baseUrl, keyword)
         }
@@ -420,12 +448,20 @@ object SourceProber {
         val referer = baseUrl.trim().trimEnd('/') + "/"
         val isPost = rule.method == SearchMethod.POST
         var current = if (isPost) {
-            SearchRuleDetector.resolve(baseUrl, rule.urlTemplate)
+            SearchRuleDetector.resolve(
+                baseUrl,
+                SearchRuleDetector.substituteTemplate(rule.urlTemplate, baseUrl, keyword)
+            )
         } else {
             SearchRuleDetector.buildGetUrl(rule, baseUrl, keyword)
         }
         val request = if (isPost) {
-            SearchHttpRequest("POST", current, body = SearchRuleDetector.buildPostBody(rule, keyword), referer = referer)
+            SearchHttpRequest(
+                "POST", current,
+                body = SearchRuleDetector.buildPostBody(rule, keyword),
+                referer = referer,
+                contentType = if (rule.jsonBody) "application/json; charset=utf-8" else "application/x-www-form-urlencoded"
+            )
         } else {
             SearchHttpRequest("GET", current, referer = referer)
         }

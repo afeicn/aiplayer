@@ -260,6 +260,35 @@ object WebLinkParser {
             .distinct()
             .toList()
 
+    // ---- d) base64 混淆的流地址（MacCMS 播放页：url 先 percent-encode 再 base64）----
+
+    // 键可能带引号（JSON 形态 `"url":"..."`），也可能裸写（`var url = "..."`）。
+    private val BASE64_URL_ASSIGN = Regex(
+        """["']?(?:url|src|videoUrl|videoSrc|playUrl|file|m3u8Url)["']?\s*[:=]\s*["']([A-Za-z0-9+/]{20,}={0,2})["']""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PERCENT_ESCAPE = Regex("%[0-9A-Fa-f]{2}")
+
+    /**
+     * 页面里看不到 `.m3u8` 字面量时的混淆形态：`url":"aHR0cHMlM0E..."`。
+     * 解码顺序 base64 → percent-decode（只还原 `%XX`，不动 `+`——URL 里的加号可能是字面字符）。
+     * 解出来不是流扩展名就丢弃，避免把无关 base64 串（图片、密钥）当候选。
+     */
+    fun extractBase64StreamUrls(html: String): List<String> =
+        BASE64_URL_ASSIGN.findAll(html)
+            .map { it.groupValues[1] }
+            .mapNotNull { token ->
+                val decoded = runCatching {
+                    String(java.util.Base64.getDecoder().decode(token), Charsets.UTF_8)
+                }.getOrNull() ?: return@mapNotNull null
+                percentDecode(decoded.trim()).takeIf { looksLikeStreamUrl(it) }
+            }
+            .distinct()
+            .toList()
+
+    private fun percentDecode(value: String): String =
+        PERCENT_ESCAPE.replace(value) { m -> m.value.substring(1).toInt(16).toChar().toString() }
+
     // ---- c) iframe src ----
 
     private val IFRAME_SRC = Regex(
@@ -276,7 +305,7 @@ object WebLinkParser {
             ) null else resolveUrl(baseUrl, src)
         }.toList()
 
-    // ---- 组合：按优先级 a) 帝国CMS 规则 → b) 直链 → c) JS 变量 ----
+    // ---- 组合：按优先级 a) 帝国CMS 规则 → b) 直链 → c) JS 变量 → d) base64 混淆 ----
 
     fun extractStreamCandidates(html: String, pageUrl: String): List<StreamCandidate> {
         val origin = refererOrigin(pageUrl)
@@ -284,6 +313,7 @@ object WebLinkParser {
         EmpireCmsRule.extractShareStreamPath(html)?.let { raw += it }
         raw += extractDirectM3u8(html)
         raw += extractJsM3u8(html)
+        raw += extractBase64StreamUrls(html)
         // 滤掉“裸扩展名”假候选（如 `var ext = ".m3u8"` 会抽出 ".m3u8"，补全成 / .m3u8 这种不可播地址）。
         // 转义版（`https:\/\/…`）与同页未转义版是同一个地址，反转义后再去重。
         return raw.map { unescapeUrlLiteral(it.trim()) }

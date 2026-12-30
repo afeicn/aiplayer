@@ -1,0 +1,147 @@
+package com.afeicn.aiplayer
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class SourceCatalogSyncResult(
+    val added: Int,
+    val updated: Int,
+    val total: Int,
+    val origin: String,
+    val completedAt: Long
+)
+
+/** Keeps the verified source list in sync from GitHub, with the packaged catalog as an offline fallback. */
+class SourceCatalogSyncManager(
+    context: Context,
+    private val sourceStore: OnlineSourceStore
+) {
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences("source_catalog_sync", Context.MODE_PRIVATE)
+
+    fun autoSyncEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_SYNC, true)
+
+    fun setAutoSyncEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SYNC, enabled).apply()
+    }
+
+    fun lastSyncAt(): Long = prefs.getLong(KEY_LAST_SYNC_AT, 0L)
+
+    fun bundledEntryCount(): Int = runCatching {
+        appContext.assets.open(ASSET_NAME).bufferedReader().use { parse(it.readText()).size }
+    }.getOrDefault(0)
+
+    /** Auto-sync once per day while the app is opened. Manual sync always checks the remote catalog. */
+    fun syncIfDue(scope: CoroutineScope) {
+        if (!autoSyncEnabled()) return
+        val now = System.currentTimeMillis()
+        val lastAttempt = prefs.getLong(KEY_LAST_ATTEMPT_AT, 0L)
+        if (now - lastAttempt < AUTO_SYNC_INTERVAL_MS) return
+        prefs.edit().putLong(KEY_LAST_ATTEMPT_AT, now).apply()
+        scope.launch { runCatching { syncNow() } }
+    }
+
+    suspend fun syncNow(): SourceCatalogSyncResult = withContext(Dispatchers.IO) {
+        val downloaded = runCatching { fetchRemoteCatalog() }.getOrNull()
+        val entries = downloaded?.let { runCatching { parse(it) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+        val (catalog, origin) = if (entries != null) {
+            entries to "远端清单"
+        } else {
+            val bundled = appContext.assets.open(ASSET_NAME).bufferedReader().use { parse(it.readText()) }
+            bundled to "内置清单"
+        }
+        require(catalog.isNotEmpty()) { "成功源清单为空" }
+
+        val merged = sourceStore.mergeCatalogSources(catalog)
+        val completedAt = System.currentTimeMillis()
+        prefs.edit()
+            .putLong(KEY_LAST_SYNC_AT, completedAt)
+            .putLong(KEY_LAST_ATTEMPT_AT, completedAt)
+            .putInt(KEY_LAST_ADDED, merged.first)
+            .putInt(KEY_LAST_UPDATED, merged.second)
+            .putString(KEY_LAST_ORIGIN, origin)
+            .apply()
+        SourceCatalogSyncResult(
+            added = merged.first,
+            updated = merged.second,
+            total = catalog.size,
+            origin = origin,
+            completedAt = completedAt
+        )
+    }
+
+    private fun fetchRemoteCatalog(): String {
+        val connection = URL(REMOTE_CATALOG_URL).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 8_000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("User-Agent", "AIPlayer-SourceCatalog/1")
+            val status = connection.responseCode
+            check(status in 200..299) { "远端清单 HTTP $status" }
+            return connection.inputStream.bufferedReader().use { reader ->
+                val content = reader.readText()
+                require(content.length <= MAX_CATALOG_CHARS) { "远端清单过大" }
+                content
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun parse(raw: String): List<OnlineVideoSource> {
+        val items = JSONObject(raw).optJSONArray("entries") ?: JSONArray()
+        return buildList {
+            for (index in 0 until items.length()) {
+                val item = items.optJSONObject(index) ?: continue
+                val verificationStatus = item.optJSONObject("verification")?.optString("status").orEmpty()
+                if (verificationStatus.equals("partial", ignoreCase = true)) continue
+                val id = item.optString("id").trim()
+                val name = item.optString("name").trim()
+                val base = item.optString("base").trim().trimEnd('/')
+                if (id.isBlank() || name.isBlank() || !base.startsWith("https://", ignoreCase = true)) continue
+                val ruleJson = item.optJSONObject("searchRule")?.toString()
+                    ?: item.optString("searchRule").takeIf { it.startsWith("{") }
+                val rule = SearchRule.fromJson(ruleJson)
+                if (rule == null) continue
+                add(
+                    OnlineVideoSource(
+                        id = id,
+                        name = name,
+                        base = base,
+                        referer = item.optString("referer"),
+                        userAgent = item.optString("userAgent"),
+                        enabled = item.optBoolean("enabled", true),
+                        type = SourceType.VIDEO,
+                        searchRule = rule
+                    )
+                )
+            }
+        }
+    }
+
+    companion object {
+        const val REMOTE_CATALOG_URL =
+            "https://raw.githubusercontent.com/afeicn/aiplayer/main/app/src/main/assets/source_catalog.json"
+        private const val ASSET_NAME = "source_catalog.json"
+        private const val MAX_CATALOG_CHARS = 512_000
+        private const val AUTO_SYNC_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        private const val KEY_AUTO_SYNC = "auto_sync_enabled"
+        private const val KEY_LAST_SYNC_AT = "last_sync_at"
+        private const val KEY_LAST_ATTEMPT_AT = "last_attempt_at"
+        private const val KEY_LAST_ADDED = "last_added"
+        private const val KEY_LAST_UPDATED = "last_updated"
+        private const val KEY_LAST_ORIGIN = "last_origin"
+    }
+}

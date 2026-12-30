@@ -386,3 +386,117 @@
 - 验证：提交 28513b6 / f5deb11。2026-11-13 `./gradlew :app:testDebugUnitTest :app:assembleDebug` 退出码 0，746 用例 0 失败 2 跳过（新增 3 条）。真机 25019PNF3C 装包前后对比：装前 `ep:把黑夜点燃 悬疑剧 = 1`，启动后变 6；按 12 集下载记录的地址逐条比对断点，第 1-6 集分别有 43.7/42.9/42.7/41.1/45.7/14.8 分钟断点、第 7-12 集无断点，反推值 6 与断点一致；连续 force-stop 重启两次后仍为 6，没有被写回 1。模拟器上同一份脏数据首页显示「上次看到第 8 集」，未回退。
 - 未验证：手机设了数字密码，锁屏状态下截不到 App 界面，首页大卡「上次看到第 6 集」的画面没截到，只有数据层与模拟器 UI 佐证。
 - 备注：自愈按「记录 ≤1 才触发」设计，用户真的重看第 1 集时首页会先显示旧进度（断点仍在后面几集），等看到第 2 集以后自然一致。若日后确认要区分「重看第 1 集」，需要给断点加时间戳。
+
+### T-0025 · 下载管理页缺批量操作（全部暂停 / 全部开始 / 全部重试）
+
+- 提出：2026-12-28
+- 环节：设计 / 实现 / 验证
+- 负责：实现 + 规则层单测 + 真机截图
+- 状态：done
+- 依据：用户原话「现在下载页面缺少批量操作按钮，比如全部暂停全部开始，你设计一下，增加一下」。
+- 范围：OfflineDownloadRules.kt（新增 `batchTargets`）、ViewModels.kt（`pauseAll`/`resumeAll`/`retryAll`）、ui/Screens.kt（DownloadsScreen 批量栏）、MainActivity.kt（接线）、OfflineDownloadRulesTest.kt
+- 设计：批量栏在筛选 chip 下方、右对齐文字按钮，跟随当前 tab——「下载中」出 [全部暂停 (n)] [全部开始 (n)]，「失败」出 [全部重试 (n)]，「已完成」无批量操作（组头已有删整部）。n=状态允许该动作的任务数，为 0 时禁用。语义：全部暂停只碰排队/下载中；全部开始碰已暂停/等待网络/等待 WiFi（仍走网络闸门）；全部重试把所有失败重入队（获取地址失败走重新解析，与单条重试同路径）。
+- 验证：`./gradlew testDebugUnitTest assembleDebug` + 真机截图（下载中/失败两个 tab）
+- 验证：2026-12-28 `./gradlew testDebugUnitTest assembleDebug` 退出码 0，OfflineDownloadRulesTest 33 用例 0 失败（新增 1 条）。真机 25019PNF3C 装包后截图：下载中 tab 全部暂停/全部开始置灰（0 目标）、失败 tab 全部重试 (5) 可用、已完成 tab 无批量栏（见 verification-ledger 2026-12-28T19:50）。
+- 未验证：批量按钮真机点击效果（下载中 0 任务；点全部重试会真实启动 5 个下载，未代点）。用户下次有下载任务时可自测全部暂停/开始。
+
+### T-0026 · 失败任务批量删除
+
+- 提出：2026-12-28
+- 环节：实现 / 验证
+- 负责：实现 + 真机点测
+- 状态：done
+- 依据：用户原话「失败应该可以全部删除」（T-0025 批量栏只配了重试）。
+- 范围：ui/Screens.kt（失败 tab 加「全部删除 (n)」，error 色、放最右）、MainActivity.kt（复用 `pendingEpisodeDelete` 确认弹窗 → `removeBatch`）
+- 验证：2026-12-28 `./gradlew testDebugUnitTest assembleDebug` 退出码 0。真机截图确认按钮渲染；实点「全部删除」出确认框（「删除 5 集？共 0 B」），点「取消」任务仍在（见 verification-ledger 2026-12-28T19:52）。
+- 未验证：确认框点「删除」的实际删除效果（不代删用户数据；`removeBatch` 为「删整部」线上已有路径）。
+
+### T-0027 · 「已完成」按剧折叠，集目直接列在剧名下
+
+- 提出：2026-12-28
+- 环节：设计 / 实现 / 验证
+- 负责：实现 + 真机截图
+- 状态：done
+- 依据：用户原话「应该可以按剧折叠，一集一集就不要分区域了，就直接在剧集名下以列表展示」。
+- 范围：ui/Screens.kt（`SeriesCompletedCard` 取代 `SeriesGroupHeader`+逐集 `DownloadRow`：一张卡=组头(折叠箭头/剧名/集数体积/删整部)+集目列表行(播放/删除)；`collapsedSeries` 记住折叠；组内按集号排序）
+- 验证：2026-12-28 `./gradlew testDebugUnitTest assembleDebug` 退出码 0。真机截图：展开列表（/tmp/completed_card.png）、点组头折叠（/tmp/collapsed.png）、集号 1-15 顺序正确（uiautomator 复核）。
+- 未验证：折叠状态在离开页面后不保留（按屏内 remember，重进下载页恢复全展开）——如需跨会话记忆另开任务。
+
+### T-0028 · 缓存占用把播放缓存算进下载（72G 误导）
+
+- 提出：2026-12-28
+- 环节：实现 / 验证
+- 负责：实现 + 真机核对
+- 状态：done
+- 依据：用户原话「下载里缓存占用统计有误吧，现在统计有72g」。
+- 根因：播放与下载共用一个 SimpleCache（`filesDir/downloads`，`NoOpCacheEvictor` 永不淘汰），`cacheSpaceBytes` 扫整个目录。真机缓存库核对：91,795 个分片共 72 GB，下载记录只有 27 条——大头是在线播放写入的分片，不是下载。
+- 范围：OfflineDownloadManager.kt（新增 `cacheBreakdownFlow`：下载占用=任务快照 sizeBytes 之和，播放缓存=目录总量-下载占用）、ViewModels.kt、MainActivity.kt、ui/Screens.kt（下载页文案「缓存占用 总数（下载 X · 播放缓存 Y）」；首页仍只显示总数）
+- 验证：2026-12-28 gradle 退出码 0。真机显示「缓存占用 72.2 GB（下载 12.3 GB · 播放缓存 59.9 GB）」；`du -s` 目录实测 72.4 GB 对得上。
+- 未验证：播放缓存清理与上限——分片键全是 URL，下载与播放混在同一命名空间，按键区分不可靠；要清理或加上限需先把播放缓存拆到独立目录（另开任务，待用户确认）。
+
+### T-0029 · 播放缓存独立目录 + LRU 2GB + 设置页清理按钮
+
+- 提出：2026-12-28
+- 环节：设计 / 实现 / 验证
+- 负责：实现 + 真机端到端
+- 状态：done
+- 依据：用户原话「设置里加『清理播放缓存』按钮，给播放缓存设 LRU 上限（比如 2 GB，超了自动淘汰最久没碰的）」（T-0028 遗留项）。
+- 范围：OfflineDownloadManager.kt（`playbackCache()` 独立目录 `files/playback_cache` + `LeastRecentlyUsedCacheEvictor(2GB)`、`clearPlaybackCache` 逐键 removeResource、`playbackCacheBytes` 用 getCacheSpace 不扫盘）、NetworkMediaSourceFactory.kt（按 offlineOnly 分流：离线读下载缓存，在线读写播放缓存；media3 1.11 CacheDataSource 只支持单缓存）、PlayerEngine.kt（注入两个缓存）、ViewModels.kt/MainActivity.kt（文案流+接线）、ui/Screens.kt（设置页「播放缓存」卡片+清理按钮）
+- 验证：2026-12-28 `./gradlew testDebugUnitTest assembleDebug` 退出码 0。真机端到端：①离线播放回归——已完成集起播带「离线」标、断点 44:03 正确；②在线播放——发现页《凡人修仙传》第1集在线播，`files/playback_cache` 从 4KB 涨到 10.5MB；③设置页卡片显示「当前占用 10.5 MB」，点「清理播放缓存」后卡片变「当前占用 0 B」、snackbar「播放缓存已清理」、目录 du 剩 32KB（仅库文件）。
+- 未验证：LRU 2GB 实际淘汰——需要连续在线播放攒满 2GB 才能触发，未实测；evictor 为 Media3 标准 LeastRecentlyUsedCacheEvictor。旧下载目录里 59.9 GB 历史播放分片无法按键区分（键全是 URL，与下载混存），要释放只能清空下载缓存重下 25 集，待用户决定。
+
+### T-0030 · 清空下载缓存（含旧版残留播放分片）
+
+- 提出：2026-12-28
+- 环节：执行 / 验证
+- 负责：执行 + 真机核对
+- 状态：done
+- 依据：用户原话「清空整个下载缓存，把现在已经下载都删了」「不用了，直接删吧」（不备份清单）。
+- 执行：下载任务记录已清空（`offline_downloads.xml` items_v1=[]，用户侧/界面删除已完成）；force-stop 后 `run-as rm -rf files/downloads` + 删 `exoplayer_internal.db*`（下载 SimpleCache 索引与 59.9 GB 无主播放分片一并抹掉；播放缓存表顺带清，当时仅 32KB）。
+- 验证：重启无崩溃；下载管理页 下载中(0)/已完成(0)/失败(0)、缓存占用 0 B（下载 0 B · 播放缓存 0 B）；首页「已下载 0 部 · 0 B」空态正常；`files/` 实测剩 39KB；手机 /data 空闲从 ~608GB 涨到 ~666GB。播放进度记录（凡人修仙传 上次看到第 1 集）按设计保留。
+- 未验证：无（破坏性范围即用户指定范围）。
+
+### T-0031 · 独播库播放页 base64 混淆流地址导致「获取地址失败」
+
+- 提出：2026-12-28
+- 环节：实现 / 验证
+- 负责：实现 + 单测 + 真机端到端
+- 状态：done
+- 依据：用户原话「我现在下载低智商犯罪，还是下载不了啊」。真机复现：独播库《低智商犯罪》第1集任务落「失败 · 获取地址失败」。
+- 根因：dbku.tv 播放页（/vodplay/144727-1-1.html）把流地址写成 base64 混淆（`url":"aHR0cHMlM0Ev...=="`，解码后 percent-decode 得 `https://vid.dbokutv.com/.../chunklist.m3u8`）。`WebLinkParser` 现有提取模式（HTML 属性/引号/JS 变量）全部要求字面量含 `.m3u8`，不认 base64 → `extractStreamCandidates` 空 → NO_STREAM → 失败。此前独播库「HLS 清单 200」的结论来自浏览器实测，未覆盖 app 的 HTTP 解析路径。
+- 范围：WebLinkResolver.kt（新增 base64 候选提取：url 类键后跟 `[A-Za-z0-9+/]{20,}={0,2}` 候选 → Base64 解码 → 手动 percent-decode（不碰 `+`）→ `looksLikeStreamUrl` 校验后纳入候选链）、WebLinkResolverTest.kt（真实 dbku 样本单测）
+- 过关条件：`./gradlew testDebugUnitTest assembleDebug` 退出码 0；真机重试《低智商犯罪》第1集进入下载中/已完成。
+- 验证：2026-12-29 `./gradlew testDebugUnitTest assembleDebug` 退出码 0（WebLinkResolverTest 34 条全绿，含 3 条新增 base64 用例；首跑 2 条失败——正则没匹配 JSON 引号键 `"url":"`，补 `["']?` 后全绿）。装机（Streamed Install Success）后真机端到端：失败 tab「全部重试 (1)」→ 任务即进入「下载中 (1)」（不再「获取地址失败」）→ 约 2 分钟后「已完成 (1) · 528.7 MB」→ 点播放，进度 00:06→00:18 前进、画面出真实视频帧（/tmp/player.png）。
+- 未验证：其他 MacCMS 混淆站点未抽样；base64 候选排在字面量候选之后，若同页同时存在两种形态优先用字面量（单测未覆盖该共存场景）。
+
+### T-0032 · 下载风控：集级并发闸门 + 按站点分片节奏 + 设置页节奏选项
+
+- 提出：2026-12-29
+- 环节：设计 / 实现 / 验证
+- 负责：实现 + 单测 + 真机
+- 状态：doing
+- 依据：用户原话「会不会下载速度过快，同时下载过多，会导致被封禁？如果这样的话是否可以做一个放风控的策略」。
+- 现状风险：分片并发全局 24；集级并发无上限（media3 同跑全部未暂停任务）；已有保护仅单分片 3 次退避重试 + 累计 3 次 403 后全局降并发到 2（进程内）。代码注释已记「该 CDN 防护是按 IP 概率/速率性的」——403 实测发生过。
+- 方案：
+  1. 集级闸门：新停因 STOP_REASON_THROTTLED=4，mapState 映射为「排队」；纯函数 throttlePlan(entries, cap) 算出要挂起/放行的 id（FIFO，不碰用户暂停与网络停因）；OfflineDownloadManager.refresh() 后应用。
+  2. 分片节奏：SegmentThrottle 改按 host 计并发（快速 24 / 标准 6 / 保守 2），请求启动加最小间隙+抖动；429 与 403 同等触发退化。
+  3. 设置页「下载节奏」三档（快速/标准/保守，默认标准），prefs 键 download_pace；集级上限 无限/2/1。
+- 过关条件：throttlePlan 单测全绿；gradle 退出码 0；真机连下 3 集确认同时只有 2 集在跑、其余显示排队、先完成的自动放行。
+- 验证（部分）：2026-12-29 `./gradlew testDebugUnitTest assembleDebug` 退出码 0（OfflineDownloadRulesTest 38 条全绿，含 throttlePlan 4 条 + DownloadPace 1 条）。新 APK 已装机（Streamed Install Success）。
+- 未验证：真机闸门行为未观察到——用户当时已手动暂停全部 8 集（行显示「已暂停」，闸门按设计不碰用户暂停的任务），且用户正在用手机处理其他 App，未继续代操作。待用户空闲时点「全部开始」核对：2 集下载中带进度、6 集排队、先完成自动放行。
+- 补充（2026-12-30）：拉取设备 ExoPlayerDownloads 表 + ThrottleGate 日志核实——闸门工作正常：当前节奏档是「保守」（cap=1），所以同时只跑 1 集、其余 5 集 stop_reason=4 排队，符合设置。用户「没有速度和进度」的真因：HLS 流 content_length=UNSET，旧版行详情在 totalBytes<=0 时整段隐藏字节数，行上只剩「下载中」；进度条其实按 percent 在走（日志实测 8 秒 56%→77%，约 15 MB/s）。修复：OfflineDownload 新增 speedBytesPerSec（doRefresh 里取 speedTracker 差分），DownloadRow 下载中恒显「已下载量 [/ 总量] · 速度/s」。装机含诊断日志 ThrottleGate（D 级，暂留）。
+- 补充 2（2026-12-30，用户澄清「没有显示进度百分比」）：DownloadRow 文案加百分比——下载中/排队且 percent>=0 时显示「下载中 · 35% · 198 MB · 3.4 MB/s」「排队 · 16%」。gradle 退出码 0；装机真机截图 /tmp/dlpage3.png：第18集「下载中 · 4% · 0 B」、第19集「排队 · 16%」、其余「排队 · 0%」，百分比已上屏。注：force-stop 重启后 bytesDownloaded 从 0 重新计（缓存分片不重复计字节），percent 会随已缓存分片快速回涨，属下载器既有口径。
+- 附带发现：用户报告「下载中看不到速度和进度」时，8 条任务实际都处于「已暂停」；暂停任务本就不显示进度/速度（速度只进 MIUI 焦点岛，行上只有「下载中 · X / Y」且需 totalBytes>0）。8 集并发（约 192 路分片连接）疑似已触发按 IP 限速，正是本任务要治的场景。
+
+### T-0033 · 设置页重排：分组规范化
+
+- 提出：2026-12-29
+- 环节：设计 / 实现 / 验证
+- 负责：设计 + 实现 + 真机截图
+- 状态：doing
+- 依据：用户原话「你看看配置页，现在配置页太乱了，重新设计一下，规范一下」。
+- 范围：ui/Screens.kt SourcesScreen（先真机截图盘点现有卡片顺序与混乱点，再按功能分组重排：统一卡片样式、分组标题、折叠策略）
+- 过关条件：gradle 退出码 0；真机逐屏截图核对分组清晰、无布局错乱、所有原有功能可达。
+- 改动：ui/Screens.kt SourcesScreen——新增 SettingsSectionHeader 统一分组标题；分三组「订阅源 / 下载 / 解析与海报」；帮助卡默认收起；成功源清单卡改标准行（标题+计数 / 分割线 / 开关行 / 同步消息+手动同步按钮）；删「更多设置」折叠壳，卡片直接按组排；防风控策略卡排下载组首位；小米超级岛调试卡按用户要求隐藏（MiuiFocusDebugCard 调用移除，函数保留）。
+- 验证：2026-12-29 `./gradlew assembleDebug` 退出码 0。装机真机逐屏截图：/tmp/new1.png（订阅源组：帮助卡收起、成功源清单分行）、/tmp/new2.png（下载组：防风控第一、快速/标准/保守 chips 标准选中）、/tmp/new3.png（解析与海报组 + 页脚，小米超级岛卡已消失）。
+- 未验证：帮助卡点击展开（代码未改、仅默认值 true→false；测试时手机被用户切去其他 App 未补点）。

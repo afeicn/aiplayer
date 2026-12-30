@@ -83,6 +83,8 @@ object EpisodeListParser {
     private val PAGINATION_HREF = Regex("""(?:^|/)(?:index|list|page|p)[_-]?0*[0-9]+\.html$""", RegexOption.IGNORE_CASE)
     /** 帝国CMS DownSys 的 `pathidN=M` 序号（pathid 从 0 起，所以 +1）。 */
     private val PATHID_EP = Regex("""[?&]pathid\d+=0*([0-9]+)""", RegexOption.IGNORE_CASE)
+    /** /play/{vodId}/{lineId}/{episodeNo} 一类播放路由。 */
+    private val PLAY_PATH_EP = Regex("""(?:^|/)play/[0-9]{3,}/[0-9]+/0*([0-9]+)(?:\.[A-Za-z0-9]+)?$""", RegexOption.IGNORE_CASE)
     /** 文字里的「第N集 / 第N期 / 第N话 / 第N回」。 */
     private val CN_EP = Regex("""第\s*([0-9〇零一二两三四五六七八九十百千]+)\s*[集期话回]""")
     /** 文字里的 EP01 / EP 01 / E01。 */
@@ -126,6 +128,7 @@ object EpisodeListParser {
         if (PAGINATION_HREF.containsMatchIn(href)) return null
         val path = href.substringBefore('?').substringBefore('#').trimEnd('/')
         TRAILING_EP.find(path)?.let { return it.groupValues[1].toIntOrNull()?.takeIf { n -> n > 0 } }
+        PLAY_PATH_EP.find(path)?.let { return it.groupValues[1].toIntOrNull()?.takeIf { n -> n > 0 } }
         PATHID_EP.find(href)?.let { return it.groupValues[1].toIntOrNull()?.plus(1)?.takeIf { n -> n > 0 } }
         return null
     }
@@ -136,8 +139,37 @@ object EpisodeListParser {
         if (empire.isNotEmpty()) return finalize(empire)
         val mac = extractMacCms(html, pageUrl)
         if (mac.isNotEmpty()) return finalize(keepSameVod(mac, pageUrl))
-        return finalize(extractGeneric(html, pageUrl))
+        val embedded = extractEmbeddedVideoUrls(html, pageUrl)
+        if (embedded.isNotEmpty()) return finalize(embedded)
+        val generic = extractGeneric(html, pageUrl)
+        return finalize(generic)
     }
+
+    /** 从 Next.js/RSC 等序列化页面状态中读取常见的 episode.title + episode.videoUrl 字段。 */
+    private fun extractEmbeddedVideoUrls(html: String, pageUrl: String): List<RawEpisode> {
+        if (html.isBlank()) return emptyList()
+        // RSC 把 JSON 放进 JS 字符串时会转义引号与斜线；只在解析副本里还原。
+        val normalized = Regex("""\\+(["/])""").replace(html) { it.groupValues[1] }
+        val objectPattern = Regex("""\{[^{}]{0,6000}"videoUrl"\s*:\s*"[^"]+"[^{}]{0,6000}\}""")
+        val titleField = Regex("\"title\"\\s*:\\s*\"([^\"]*)\"")
+        val numberField = Regex("\"number\"\\s*:\\s*([0-9]+)")
+        val urlField = Regex("\"videoUrl\"\\s*:\\s*\"([^\"]+)\"")
+        return objectPattern.findAll(normalized).mapNotNull { match ->
+            val body = match.value
+            val rawUrl = urlField.find(body)?.groupValues?.get(1)?.let(::decodeSerializedValue) ?: return@mapNotNull null
+            val rawTitle = titleField.find(body)?.groupValues?.get(1)?.let(::decodeSerializedValue).orEmpty()
+            val name = rawTitle.ifBlank { "第${numberField.find(body)?.groupValues?.get(1) ?: ""}集" }
+            val index = indexFromName(name) ?: numberField.find(body)?.groupValues?.get(1)?.toIntOrNull()
+                ?: return@mapNotNull null
+            val absolute = resolve(pageUrl, rawUrl)
+            if (!absolute.startsWith("http://", true) && !absolute.startsWith("https://", true)) return@mapNotNull null
+            RawEpisode(name.ifBlank { "第${index}集" }, absolute, index)
+        }.toList()
+    }
+
+    private fun decodeSerializedValue(value: String): String = Regex("\\\\u([0-9a-fA-F]{4})").replace(value) { match ->
+        match.groupValues[1].toInt(16).toChar().toString()
+    }.replace("\\/", "/").replace("&amp;", "&")
 
     /** 帝国CMS：playlist 容器里的所有 `<a>`，文本即集名。 */
     private fun extractFromPlaylistContainer(html: String, pageUrl: String): List<RawEpisode> =

@@ -18,7 +18,11 @@ object PlayerEngine {
 
     fun player(context: Context): ExoPlayer {
         player?.let { return it }
-        val cached = NetworkMediaSourceFactory(context, DefaultExtractorsFactory(), OfflineDownloadManager.cache(context))
+        // 下载缓存给离线播放，播放缓存（LRU 2GB）给在线播放；按条目在工厂里分流。
+        val cached = NetworkMediaSourceFactory(
+            context, DefaultExtractorsFactory(),
+            OfflineDownloadManager.cache(context), OfflineDownloadManager.playbackCache(context)
+        )
         return ExoPlayer.Builder(context).setMediaSourceFactory(cached).build().also { player = it }
     }
 

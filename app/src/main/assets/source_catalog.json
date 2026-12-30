@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-28",
+  "entries": [
+    {
+      "id": "catalog-dbku",
+      "name": "独播库",
+      "base": "https://www.dbku.tv",
+      "referer": "https://www.dbku.tv/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "CUSTOM",
+        "method": "GET",
+        "urlTemplate": "{base}/vodsearch/-------------.html",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "auto",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-28",
+        "title": "南部档案",
+        "search": "HTTP 200; LiveSourceProbeTest found one matching result",
+        "detailAndEpisodes": "detail page loaded; 33 episodes visible",
+        "hlsManifest": "HTTP 200 in player iframe",
+        "sampleSegment": "HTTP 200 in browser media requests"
+      }
+    },
+    {
+      "id": "catalog-oleh",
+      "name": "欧乐影院",
+      "base": "https://www.olehdtv.com",
+      "referer": "https://www.olehdtv.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "MACCMS",
+        "method": "GET",
+        "urlTemplate": "{base}/index.php/vod/search.html?wd={kw}",
+        "keywordParam": "wd",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "maccms",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-28",
+        "title": "雀骨",
+        "search": "HTTP 200; LiveSourceProbeTest found 11 results",
+        "detailAndEpisodes": "HTTP 200; AIPlayer parser extracted 28 episodes",
+        "playback": "player iframe loaded MP4 resources",
+        "sampleMedia": "HTTP 200 in browser media requests"
+      }
+    },
+    {
+      "id": "catalog-kubb",
+      "name": "酷播",
+      "base": "https://www.kubb.tv",
+      "referer": "https://www.kubb.tv/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "CUSTOM",
+        "method": "POST",
+        "urlTemplate": "https://rankv21.kubb.tv/v3/list/briefsearch?tags={kw}&orderby=4&page=1&size=36&desc=1&isserial=-1&v=1",
+        "keywordParam": "tags",
+        "staticParams": {},
+        "followRedirectAsGet": false,
+        "resultParser": "kubb",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-28",
+        "title": "报告山长，有怪物！",
+        "status": "verified",
+        "search": "AIPlayer custom POST rule returned the title and play route",
+        "detailAndEpisodes": "AIPlayer API adapter parsed all 20 episodes",
+        "hlsManifest": "player page requested HLS over HTTP 200",
+        "sampleSegment": "player page requested TS segments over HTTP 200"
+      }
+    },
+    {
+      "id": "catalog-xb6v",
+      "name": "6V电影",
+      "base": "https://www.xb6v.com",
+      "referer": "https://www.xb6v.com/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "EMPIRE_FORM",
+        "method": "POST",
+        "urlTemplate": "{base}/e/search/so.php",
+        "keywordParam": "keyboard",
+        "staticParams": {
+          "show": "title",
+          "tempid": "1",
+          "tbname": "article",
+          "mid": "1",
+          "dopost": "search"
+        },
+        "followRedirectAsGet": true,
+        "resultParser": "auto",
+        "jsonBody": false
+      },
+      "verification": {
+        "verifiedAt": "2026-12-28",
+        "title": "南部档案",
+        "search": "HTTP 200; matching title found",
+        "detailAndEpisodes": "detail page loaded; episode list visible",
+        "hlsManifest": "previously confirmed",
+        "sampleSegment": "previously confirmed HTTP 200; current title not re-probed"
+      }
+    },
+    {
+      "id": "catalog-len-tv",
+      "name": "len.tv",
+      "base": "https://len.tv",
+      "referer": "https://len.tv/",
+      "enabled": true,
+      "searchRule": {
+        "kind": "CUSTOM",
+        "method": "POST",
+        "urlTemplate": "{base}/api/search",
+        "keywordParam": "q",
+        "staticParams": {
+          "type": "all"
+        },
+        "followRedirectAsGet": false,
+        "resultParser": "json",
+        "jsonBody": true
+      },
+      "verification": {
+        "verifiedAt": "2026-12-28",
+        "title": "复仇者联盟5",
+        "search": "HTTP 200 with the app's browser User-Agent and Referer headers",
+        "detailAndEpisodes": "detail page loaded; five source groups listed",
+        "hlsManifest": "pass",
+        "sampleSegment": "HTTP 200 in browser media requests"
+      }
+    }
+  ]
+}

@@ -1,5 +1,8 @@
 package com.afeicn.aiplayer
 
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.net.URL
 
 /**
@@ -52,11 +55,64 @@ object SearchResultsParser {
     /** 按 HTML 特征识别站点类型并解析结果条目。 */
     fun extract(html: String, baseUrl: String): List<SearchResultItem> {
         if (html.isBlank()) return emptyList()
+        val json = extractJson(html, baseUrl)
+        if (json.isNotEmpty()) return json
         val empire = extractEmpireCms(html, baseUrl)
         if (empire.isNotEmpty()) return empire
         val mac = extractMacCms(html, baseUrl)
         if (mac.isNotEmpty()) return mac
         return extractWordPress(html, baseUrl)
+    }
+
+    /** 通用 JSON 搜索响应：递归查找 title/name + url/detailUrl 记录。 */
+    private fun extractJson(raw: String, baseUrl: String): List<SearchResultItem> {
+        val root = runCatching { JSONTokener(raw.trim()).nextValue() }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<SearchResultItem>()
+        fun visit(value: Any?, depth: Int) {
+            if (depth > 8) return
+            when (value) {
+                is JSONObject -> {
+                    jsonItem(value, baseUrl)?.let(out::add)
+                    val keys = value.keys()
+                    while (keys.hasNext()) visit(value.opt(keys.next()), depth + 1)
+                }
+                is JSONArray -> for (index in 0 until value.length()) visit(value.opt(index), depth + 1)
+            }
+        }
+        visit(root, 0)
+        return dedupe(out)
+    }
+
+    private fun jsonItem(obj: JSONObject, baseUrl: String): SearchResultItem? {
+        fun string(vararg keys: String): String {
+            for (key in keys) {
+                val value = obj.opt(key)
+                val text = when (value) {
+                    is String -> value
+                    is Number -> value.toString()
+                    else -> ""
+                }.trim()
+                if (text.isNotEmpty()) return text
+            }
+            return ""
+        }
+        val title = MediaTitle.clean(string("title", "name", "vod_name", "vodName"))
+        val rawHref = string("url", "detailUrl", "detail_url", "href", "link")
+        // Kubb stores its SPA detail route as `contxt`; the normal `link` field is blank.
+        val kubbId = string("contxt")
+        val href = rawHref.ifBlank {
+            kubbId.takeIf { it.matches(Regex("[A-Za-z0-9]{10,24}")) }
+                ?.let { "https://www.kubb.tv/play/$it" }.orEmpty()
+        }
+        if (title.isBlank() || href.isBlank() || !looksLikeDetailLink(href)) return null
+        return SearchResultItem(
+            title = title,
+            url = resolve(baseUrl, href),
+            year = string("year", "release_year"),
+            area = string("area", "region"),
+            remarks = string("remarks", "remark", "current_episode"),
+            pic = string("poster", "pic", "cover", "image")
+        )
     }
 
     /** 帝国CMS 结果页（`<li class="post">` 列表）。 */
@@ -118,6 +174,11 @@ object SearchResultsParser {
         if (Regex("""/[0-9]+\.html$""").containsMatchIn(path)) return true
         // MacCMS 详情路径
         if (path.contains("/voddetail/", true) || path.contains("vod/detail/id/", true)) return true
+        // Kubb video detail/player route.
+        val routePath = runCatching { URL(href).path }.getOrDefault(path)
+        if (Regex("^/play/[A-Za-z0-9]{10,24}$", RegexOption.IGNORE_CASE).matches(routePath)) return true
+        // 常见前后端分离视频站：/vod/1023256 或 /vod/title-2026-44638。
+        if (Regex("""^/vod/(?:[^/]*[-_])?[0-9]{4,}$""", RegexOption.IGNORE_CASE).containsMatchIn(path)) return true
         // WordPress 普通文章路径：至少两段、带 .html/.htm 或无扩展名的深层路径（排除纯目录导航）。
         if (path.count { it == '/' } >= 1 && Regex("""\.(html?|htm)$""", RegexOption.IGNORE_CASE).containsMatchIn(path)) return true
         return false
